@@ -43,24 +43,35 @@ Needs Home Assistant **2025.4** or newer — notification targets are config
 subentries, and the flow that adds one uses a subentry helper (`_get_entry`)
 that older versions do not have.
 
-### With HACS
+### From the Marketplace (Home Assistant 2026.11 and newer)
 
-[![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=gsmnode&repository=gsmnode-ha&category=integration)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=gsmnode&repository=gsmnode-ha&category=integration)
 
-gsmnode is in the HACS default store:
+HACS is built into Home Assistant as the **Marketplace** from 2026.11, and
+gsmnode is in its catalog:
+
+1. **Settings → Marketplace**, search for **gsmnode** and open it.
+2. **Install**, check the version, then **Install** again.
+3. If the Marketplace says a restart is needed, restart Home Assistant (it
+   also raises a repair under Settings → System → Repairs that can do it for
+   you).
+
+The button above opens gsmnode in the Marketplace for you.
+
+If the search does not find it, add it from its link instead:
+**Settings → Marketplace → Add from link**, enter `gsmnode/gsmnode-ha`, and
+**Add**. If asked for a type, pick **Integration**. Adding a link needs GitHub
+connected to the Marketplace; it prompts you to sign in.
+
+### With HACS (Home Assistant 2025.4 – 2026.10)
 
 1. Open **HACS** and search for **gsmnode** → **Download**.
 2. **Restart Home Assistant** (Settings → System → Restart).
 
-The button above opens the integration in HACS for you.
-
-If the search does not find it (for example, HACS has not refreshed its data
-yet), add it as a custom repository instead:
-
-1. **HACS → ⋮ (top right) → Custom repositories**.
-2. Repository `https://github.com/gsmnode/gsmnode-ha`, type **Integration**
-   → **Add**.
-3. Search HACS for **gsmnode** → **Download**, then restart Home Assistant.
+If the search does not find it, add it as a custom repository:
+**HACS → ⋮ (top right) → Custom repositories**, repository
+`https://github.com/gsmnode/gsmnode-ha`, type **Integration** → **Add**, then
+search for **gsmnode** → **Download** and restart.
 
 ### By hand
 
@@ -456,8 +467,9 @@ The integration is one surface of **gsmnode**, which also has an API Server, a
 Web App, and two Android apps — a Phone Agent that does the sending and a Phone
 App that manages the gateway. Those live in the project's own repository,
 [gsmnode/gsmnode](https://github.com/gsmnode/gsmnode); this one holds
-the Home Assistant integration alone, because HACS requires
-`custom_components/<domain>/` at the root of the repository it installs from.
+the Home Assistant integration alone, because the Marketplace (and HACS
+before it) requires `custom_components/<domain>/` at the root of the
+repository it installs from.
 
 It is published by splitting that folder out, so the history here is the real
 history of the integration and not a squash. Issues and pull requests are

@@ -98,3 +98,8 @@ Only the repository owner or a major contributor may submit, and the
 That pull request ([hacs/default#9557](https://github.com/hacs/default/pull/9557))
 merged on 2026-11-26, so the integration is in the default store. The README
 keeps the **custom repository** steps only as a fallback.
+
+From Home Assistant 2026.11, HACS ships built in as the **Marketplace**. It
+reads the same `hacs/default` catalog and the same `hacs.json`, so nothing
+here changes for publishing: submissions, validation and releases work as
+described above.
