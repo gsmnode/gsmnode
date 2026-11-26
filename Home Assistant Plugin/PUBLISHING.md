@@ -95,5 +95,6 @@ to be turned down.
 Only the repository owner or a major contributor may submit, and the
 `codeowners` entry in the manifest is what the review matches against.
 
-Until that pull request merges, the integration installs fine as a **custom
-repository** — see the README.
+That pull request ([hacs/default#9557](https://github.com/hacs/default/pull/9557))
+merged on 2026-11-26, so the integration is in the default store. The README
+keeps the **custom repository** steps only as a fallback.

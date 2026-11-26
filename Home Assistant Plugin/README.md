@@ -47,16 +47,20 @@ that older versions do not have.
 
 [![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=gsmnode&repository=gsmnode-ha&category=integration)
 
-Until it lands in the HACS default store, add it as a custom repository:
+gsmnode is in the HACS default store:
+
+1. Open **HACS** and search for **gsmnode** → **Download**.
+2. **Restart Home Assistant** (Settings → System → Restart).
+
+The button above opens the integration in HACS for you.
+
+If the search does not find it (for example, HACS has not refreshed its data
+yet), add it as a custom repository instead:
 
 1. **HACS → ⋮ (top right) → Custom repositories**.
 2. Repository `https://github.com/gsmnode/gsmnode-ha`, type **Integration**
    → **Add**.
-3. Search HACS for **gsmnode** → **Download**.
-4. **Restart Home Assistant** (Settings → System → Restart).
-
-The button above does steps 1–3 for you. Once the integration is in the default
-store, none of this is needed — it will simply be there to search for.
+3. Search HACS for **gsmnode** → **Download**, then restart Home Assistant.
 
 ### By hand
 
