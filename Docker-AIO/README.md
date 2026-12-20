@@ -39,9 +39,15 @@ Then: web app on `http://host:8090/`, the API Server's panel on
 | Mount | Holds |
 |---|---|
 | `/pb/pb_data` | the PocketBase database, its backups, and — without S3 — MMS attachments |
-| `/data` | the API Server's plugin config (`plugins.json`) and the settings the panel persists |
+| `/data` | the API Server's plugin config (`plugins.json`) and the `.env` the panel saves settings to |
 | `/seaweed/data` | MMS attachments, in the SeaweedFS images only |
 | `/seaweed/admin` | the SeaweedFS admin UI's session key, in the split image only |
+
+Settings saved in the API Server's panel do not outlive a restart here: the image
+sets the PocketBase address, `WEBAPP_URL` and `CORS_ALLOW_ORIGINS`, and you pass
+`PB_ADMIN_*`, so the environment wins over the saved `.env`. The panel warns you
+when it happens. Change `PB_ADMIN_*` and `CORS_ALLOW_ORIGINS` in this folder's
+`.env` instead.
 
 ## File storage (SeaweedFS / S3)
 

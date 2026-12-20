@@ -15,7 +15,7 @@ On first boot PocketBase upserts its superuser from PB_ADMIN_*, the API Server r
 &#xD;
 Only GSMNODE_SUPERADMIN has access to API Server panel.&#xD;
 &#xD;
-PocketBase admin:  http://IP:8070]/_/&#xD;
+PocketBase admin:  http://IP:8070/_/&#xD;
 API Server + panel:  http://IP:8080/&#xD;
 Web App:  http://IP:8090/&#xD;
 &#xD;

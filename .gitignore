@@ -34,7 +34,7 @@ __pycache__/
 .claude/settings.local.json
 
 # Local build/publish scripts
-scripts/
+/scripts/
 
 # OS / editor
 .DS_Store

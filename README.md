@@ -156,8 +156,8 @@ cd gsmnode
    ```powershell
    cd "API Server"
    Copy-Item .env.example .env   # set POCKETBASE_URL and PB_ADMIN_*
-   node scripts/setup-pocketbase.mjs           # one-time schema setup
-   node scripts/create-user.mjs you@example.com "password" "Your Name"
+   node --env-file=.env scripts/setup-pocketbase.mjs   # one-time schema setup (Node 20.6+)
+   node --env-file=.env scripts/create-user.mjs you@example.com "password" "Your Name"
    ./scripts/Run-ApiServer.ps1
    ```
 3. **Web App** (`:8090`):
@@ -240,10 +240,12 @@ docker compose -f docker-compose.prod.yml up -d
 
 Either way the Web App ends up on `:8090`, the API Server and its panel on
 `:8080`, and PocketBase's admin UI on `:8070/_/`. Nothing needs seeding by hand:
-PocketBase upserts its superuser from `PB_ADMIN_*`, and the API Server then
+PocketBase creates its superuser from `PB_ADMIN_*`, and the API Server then
 reconciles the schema and creates the app super-admin from
 `GSMNODE_SUPERADMIN_*`. Every step is idempotent, so restarts and upgrades are
-safe.
+safe. Changing the PocketBase password later takes
+[an extra step](Docker/README.md#changing-the-pocketbase-password) with the
+published image.
 
 ### Published images
 
@@ -269,7 +271,8 @@ behind a reverse proxy, or don't expose `:8070` and `:8080` on an untrusted one.
 
 Two volumes hold everything worth keeping, and both want backing up: `pb_data`
 is the database, and `api_data` is the API Server's plugin state — `plugins.json`
-plus the settings the panel persists. Plugin config holds credentials such as
+plus the `.env` the panel saves to, though the variables a compose file sets win
+over that at the next restart. Plugin config holds credentials such as
 IMAP/SMTP logins, so treat it as sensitively as the database.
 
 `Docker/` also ships the same stack with MMS attachments kept in an S3 bucket

@@ -19,8 +19,8 @@
 #     gsmnode-aio
 #
 # Two volumes: gsmnode_pb is the database, gsmnode_data is the API Server's
-# plugin config and the settings the panel persists. Skip the second and plugin
-# setup is gone the next time the container is recreated.
+# plugin config. Skip the second and plugin setup is gone the next time the
+# container is recreated.
 #
 # On first boot the API Server reconciles the PocketBase schema and creates the
 # app super-admin from GSMNODE_SUPERADMIN_*. Both steps are idempotent.
@@ -91,6 +91,11 @@ server {
     gzip on;
     gzip_types text/plain text/css application/javascript application/json image/svg+xml;
     gzip_min_length 1024;
+
+    # MMS attachments arrive as base64 in the request. nginx stops at 1 MB by
+    # default; stay just above the API Server's own 32 MB cap, so an oversized
+    # request gets that server's JSON error rather than an nginx page.
+    client_max_body_size 33m;
 
     location /api/ {
         proxy_pass http://127.0.0.1:8080;
@@ -182,8 +187,10 @@ ENV API_ADDR=:8080 \
 # Optional: GSMNODE_SUPERADMIN_EMAIL / GSMNODE_SUPERADMIN_PASSWORD create the
 # first app super-admin on boot; PB_BOOTSTRAP=false skips schema setup.
 
-# pb_data is the database; /data is the API Server's plugin config and the
-# settings the panel persists. Both must be mounted to survive a recreate.
+# pb_data is the database; /data is the API Server's plugin config and the .env
+# the panel saves settings to. Both must be mounted to survive a recreate. The
+# ENV values above win over that .env, so a setting changed in the panel lasts
+# until the next restart only.
 RUN mkdir -p /data
 VOLUME /pb/pb_data
 VOLUME /data

@@ -125,6 +125,11 @@ server {
     gzip_types text/plain text/css application/javascript application/json image/svg+xml;
     gzip_min_length 1024;
 
+    # MMS attachments arrive as base64 in the request. nginx stops at 1 MB by
+    # default; stay just above the API Server's own 32 MB cap, so an oversized
+    # request gets that server's JSON error rather than an nginx page.
+    client_max_body_size 33m;
+
     location /api/ {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
@@ -168,7 +173,8 @@ logfile=/dev/null
 logfile_maxbytes=0
 
 ; SeaweedFS: one process, four roles — master, volume, filer and the S3
-; gateway. -dir is the only state it keeps. -ip=127.0.0.1 is the address the
+; gateway. -dir is the only state it keeps. -volume.max=0 sizes itself from
+; free disk rather than the default cap of 8 volumes. -ip=127.0.0.1 is the address the
 ; roles advertise to each other, which is where they are; -ip.bind stays open
 ; so the gateway can be published (weed server has one bind flag for all four,
 ; and the volume server, on 8081 because 8080 is the API Server, serves file
@@ -180,7 +186,7 @@ logfile_maxbytes=0
 ; PocketBase authenticates with, mapped here so there is one pair to set — and
 ; an empty pair means no gateway rather than an open one.
 [program:seaweedfs]
-command=/bin/sh -c 'if [ -z "$PB_S3_ACCESS_KEY" ] || [ -z "$PB_S3_SECRET" ]; then echo "seaweedfs: PB_S3_ACCESS_KEY and PB_S3_SECRET are required; refusing to start an unauthenticated gateway" >&2; exit 1; fi; export AWS_ACCESS_KEY_ID="$PB_S3_ACCESS_KEY" AWS_SECRET_ACCESS_KEY="$PB_S3_SECRET"; exec /usr/local/bin/weed server -dir=/seaweed/data -ip=127.0.0.1 -ip.bind=0.0.0.0 -volume.port=8081 -s3 -master.volumeSizeLimitMB=1024'
+command=/bin/sh -c 'if [ -z "$PB_S3_ACCESS_KEY" ] || [ -z "$PB_S3_SECRET" ]; then echo "seaweedfs: PB_S3_ACCESS_KEY and PB_S3_SECRET are required; refusing to start an unauthenticated gateway" >&2; exit 1; fi; export AWS_ACCESS_KEY_ID="$PB_S3_ACCESS_KEY" AWS_SECRET_ACCESS_KEY="$PB_S3_SECRET"; exec /usr/local/bin/weed server -dir=/seaweed/data -ip=127.0.0.1 -ip.bind=0.0.0.0 -volume.port=8081 -volume.max=0 -s3 -master.volumeSizeLimitMB=1024'
 priority=1
 autostart=true
 autorestart=true
@@ -265,7 +271,8 @@ ENV API_ADDR=:8080 \
 
 # Three volumes. /pb/pb_data: the database, MMS attachments stored before S3
 # was on, and PocketBase's own backups. /data: the API Server's plugin config
-# and the settings the panel persists. /seaweed/data: everything SeaweedFS
+# and the .env the panel saves settings to (the environment wins over it at a
+# restart). /seaweed/data: everything SeaweedFS
 # keeps, in the layout `weed server -dir` writes — the same one the split
 # image's master, volume and filer share, so a SEAWEED_DATA volume from any of
 # the SeaweedFS shapes mounts here unchanged, and vice versa.

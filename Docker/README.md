@@ -43,19 +43,33 @@ Then: web app on `http://host:8090/`, the API Server's panel on
 
 Both steps are idempotent, so restarts and upgrades are safe:
 
-1. **PocketBase** upserts its superuser from `PB_ADMIN_EMAIL` / `PB_ADMIN_PASSWORD`.
+1. **PocketBase** creates its superuser from `PB_ADMIN_EMAIL` / `PB_ADMIN_PASSWORD`.
    This is the only way to create the first superuser — the REST API cannot
    bootstrap it. The API Server then authenticates with the same credentials.
+   On later boots the image built from source re-applies the password from
+   `.env`; the published one leaves an existing account alone — see
+   [below](#changing-the-pocketbase-password).
 2. **The API Server** creates any missing collections and reconciles existing
    ones, then creates the first app `superadmin` from
    `GSMNODE_SUPERADMIN_EMAIL` / `_PASSWORD` if no such user exists.
+
+### Changing the PocketBase password
+
+Built from source, edit `PB_ADMIN_PASSWORD` in `.env` and run `up -d`. With the
+published image that alone locks the API Server out, because PocketBase keeps
+the old password. Set it in PocketBase first, then in `.env`, then run `up -d`:
+
+```sh
+docker compose -f docker-compose.prod.yml exec pocketbase \
+  /pb/pocketbase superuser upsert <email> <new password>
+```
 
 ## Volumes
 
 | Volume | Holds |
 |---|---|
 | `pb_data` | the PocketBase SQLite database, its backups, and — on the plain compose files — MMS attachments |
-| `api_data` | the API Server's plugin state: `plugins.json` plus the settings the panel persists |
+| `api_data` | the API Server's plugin state: `plugins.json` plus the `.env` the panel saves settings to |
 | `seaweed_data` | MMS attachments, on the SeaweedFS files only |
 
 Back up all of them. Plugin config holds credentials such as IMAP/SMTP logins,
@@ -64,6 +78,12 @@ defaults to a Docker-managed named volume; set `PB_DATA` / `API_DATA` /
 `SEAWEED_DATA` to an absolute host path for a bind mount instead. The API Server
 runs unprivileged, so a host path for `API_DATA` must be chowned first — the
 command is in `.env.prod.example`.
+
+Settings saved in the API Server's panel do not outlive a restart here. These
+compose files set the PocketBase connection, `WEBAPP_URL` and
+`CORS_ALLOW_ORIGINS` themselves, and the environment wins over the saved `.env`;
+the panel warns you when it happens. Change `PB_ADMIN_*` and
+`CORS_ALLOW_ORIGINS` in this folder's `.env` instead.
 
 ## File storage (SeaweedFS / S3)
 
@@ -120,8 +140,9 @@ panel would displace PocketBase's key. So in the split files `seaweedfs-init`
 seeds PocketBase's identity into the filer's store instead — the same store the
 admin UI writes — and the gateway runs with no config file at all. One source of
 truth, PocketBase's key visible in the panel beside every other, and new keys
-picked up without a restart. Rotating `PB_S3_SECRET` in `.env` and restarting
-updates that identity in place.
+picked up without a restart. To rotate `PB_S3_SECRET`, change it in `.env` and
+run `up -d`: the seed updates that identity in place. A new `PB_S3_ACCESS_KEY` is
+added beside the old one, which stays valid until you delete it in the admin UI.
 
 Set `SEAWEED_ADMIN_PASSWORD`: `weed admin` serves the panel with no
 authentication when it is empty, and a panel that can mint bucket credentials is
@@ -146,8 +167,8 @@ the bucket. Watch for it in the log:
 [api] bootstrap: ✓ S3 storage reachable
 ```
 
-A boot that finds the settings already correct logs `• file storage already on S3`
-and writes nothing.
+The settings are written on every boot, so a changed `PB_S3_*` value — the secret
+included — reaches PocketBase with the next `up -d`.
 
 Each MMS record keeps its attachment bytes in a `files` field and only the
 metadata — filename, content type, and which file is which — in its
@@ -167,9 +188,7 @@ Two things to know before turning it on:
 - **Going back to the plain compose file is not an off switch.** It leaves
   PocketBase pointed at the bucket, deliberately: files already written there are
   reachable only while it is. Move them back and turn it off in PocketBase's own
-  admin UI. For the same reason a rotation of `PB_S3_SECRET` alone is invisible
-  to the bootstrap — PocketBase masks the stored secret on read — so change
-  another `PB_S3_*` value alongside it, or set it in the admin UI.
+  admin UI.
 
 ## Notes
 

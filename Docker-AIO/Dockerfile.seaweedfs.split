@@ -131,6 +131,11 @@ server {
     gzip_types text/plain text/css application/javascript application/json image/svg+xml;
     gzip_min_length 1024;
 
+    # MMS attachments arrive as base64 in the request. nginx stops at 1 MB by
+    # default; stay just above the API Server's own 32 MB cap, so an oversized
+    # request gets that server's JSON error rather than an nginx page.
+    client_max_body_size 33m;
+
     location /api/ {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
@@ -176,6 +181,9 @@ NGINX
 # Seeding the store the admin UI itself writes leaves one source of truth, and
 # PocketBase's key shows under Object Store → Users like any other.
 #
+# s3.configure prints the identity back, secret key included, so its output is
+# dropped — errors go to stderr and still reach the log.
+#
 # The closing grep is the gate: an empty IAM store means the gateway would come
 # up in its allow-anyone default, so this fails loudly instead and the gateway
 # never starts (supervisord retries it, and the healthcheck stays red).
@@ -186,10 +194,9 @@ set -e
 : "${PB_S3_SECRET:?seaweedfs-seed: PB_S3_SECRET is required}"
 bucket="${PB_S3_BUCKET:-gsmnode}"
 shell() { weed shell -master=127.0.0.1:9333 -filer=127.0.0.1:8888; }
-printf '%s\n' \
-  "s3.bucket.create -name $bucket" \
-  "s3.configure -user gsmnode -access_key $PB_S3_ACCESS_KEY -secret_key $PB_S3_SECRET -actions Admin -apply" \
-  | shell
+echo "s3.bucket.create -name $bucket" | shell
+echo "s3.configure -user gsmnode -access_key $PB_S3_ACCESS_KEY -secret_key $PB_S3_SECRET -actions Admin -apply" \
+  | shell >/dev/null
 if ! echo "s3.configure" | shell | grep -q "$PB_S3_ACCESS_KEY"; then
   echo "seaweedfs-seed: PocketBase's identity is not in the filer's IAM store; refusing to start the gateway" >&2
   exit 1
@@ -356,7 +363,8 @@ ENV API_ADDR=:8080 \
 
 # Four volumes. /pb/pb_data: the database, MMS attachments stored before S3
 # was on, and PocketBase's own backups. /data: the API Server's plugin config
-# and the settings the panel persists. /seaweed/data: master, volume and filer
+# and the .env the panel saves settings to (the environment wins over it at a
+# restart). /seaweed/data: master, volume and filer
 # share it, in exactly the layout `weed server -dir` writes (master raft state,
 # volume .dat/.idx, the filer's filerldb2/ — no filename overlap), so a
 # SEAWEED_DATA volume from either SeaweedFS shape mounts here unchanged, and

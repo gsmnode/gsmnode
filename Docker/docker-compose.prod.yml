@@ -14,7 +14,7 @@ name: gsmnode
 #
 # Traffic flow (browser): Web App BFF --/api--> API Server --> PocketBase.
 #
-# On first boot PocketBase upserts the superuser from PB_ADMIN_*, which the API
+# On first boot PocketBase creates the superuser from PB_ADMIN_*, which the API
 # Server then uses to authenticate. The API Server, in turn, reconciles the
 # schema and creates the app super-admin from GSMNODE_SUPERADMIN_*. Every step is
 # idempotent, so restarts and upgrades are safe.
@@ -25,9 +25,10 @@ services:
     container_name: gsmnode-pocketbase
     restart: unless-stopped
     environment:
-      # The superuser is created/updated on boot (the API Server authenticates
-      # with it). This is the only place the first superuser can be created — the
-      # REST API cannot bootstrap it.
+      # The superuser is created on boot if it does not exist (the API Server
+      # authenticates with it). This is the only place the first superuser can be
+      # created — the REST API cannot bootstrap it. An existing one keeps its
+      # password: see .env for how to change it.
       PB_ADMIN_EMAIL: "${PB_ADMIN_EMAIL:?set PB_ADMIN_EMAIL in .env}"
       PB_ADMIN_PASSWORD: "${PB_ADMIN_PASSWORD:?set PB_ADMIN_PASSWORD in .env}"
     volumes:

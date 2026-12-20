@@ -33,9 +33,10 @@ services:
       # Harmless when the endpoint is somewhere else entirely.
       - "host.docker.internal:host-gateway"
     environment:
-      # The superuser is created/updated on boot (the API Server authenticates
-      # with it). This is the only place the first superuser can be created — the
-      # REST API cannot bootstrap it.
+      # The superuser is created on boot if it does not exist (the API Server
+      # authenticates with it). This is the only place the first superuser can be
+      # created — the REST API cannot bootstrap it. An existing one keeps its
+      # password: see .env for how to change it.
       PB_ADMIN_EMAIL: "${PB_ADMIN_EMAIL:?set PB_ADMIN_EMAIL in .env}"
       PB_ADMIN_PASSWORD: "${PB_ADMIN_PASSWORD:?set PB_ADMIN_PASSWORD in .env}"
     volumes:
