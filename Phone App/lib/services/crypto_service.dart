@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:cryptography/dart.dart';
 
 import 'storage.dart';
 
@@ -21,6 +26,10 @@ import 'storage.dart';
 /// Deliberately *not* encrypted, matching the other two surfaces: the MMS
 /// subject, data-SMS payloads and MMS attachments. Don't add encryption on one
 /// end without the other.
+///
+/// Every value has its own salt, so every value costs a key derivation — on the
+/// order of a second each in Dart. That work runs in background isolates, a few
+/// at a time, and what has been opened once is remembered.
 class CryptoService {
   static const _prefix = 'gsmenc:v1:';
   static const _iterations = 150000;
@@ -28,6 +37,9 @@ class CryptoService {
   /// The marker shown in place of text the passphrase can't open, so a viewer
   /// never displays a raw ciphertext blob.
   static const unreadable = '🔒 encrypted (wrong or missing passphrase)';
+
+  /// Stands in for a value that is still being opened.
+  static const opening = '🔒 decrypting…';
 
   /// Reads the passphrase from [Storage] on every call rather than caching it,
   /// so changing it in Settings takes effect on the next screen refresh.
@@ -40,14 +52,22 @@ class CryptoService {
   static bool isEncrypted(Object? value) =>
       value is String && value.startsWith(_prefix);
 
-  final _pbkdf2 = Pbkdf2(
+  /// What to show for [value] until it has been opened.
+  static String preview(Object? value) =>
+      isEncrypted(value) ? opening : (value ?? '').toString();
+
+  // Without the pauses the pure-Dart version takes by default, which are there
+  // to keep an event loop going; an isolate has none to keep.
+  static final _pbkdf2 = DartPbkdf2(
     macAlgorithm: Hmac.sha256(),
     iterations: _iterations,
     bits: 256,
+    pausePeriod: Duration.zero,
   );
-  final _aes = AesGcm.with256bits();
+  static final _aes = AesGcm.with256bits();
 
-  Future<SecretKey> _deriveKey(String pass, List<int> salt) => _pbkdf2.deriveKey(
+  static Future<SecretKey> _deriveKey(String pass, List<int> salt) =>
+      _pbkdf2.deriveKey(
         secretKey: SecretKey(utf8.encode(pass)),
         nonce: salt,
       );
@@ -57,6 +77,10 @@ class CryptoService {
   Future<String> encrypt(String plain) async {
     final pass = passphrase;
     if (pass.isEmpty || plain.isEmpty) return plain;
+    return _inBackground(_seal, pass, plain);
+  }
+
+  static Future<String> _seal(String pass, String plain) async {
     final salt = _randomBytes(16);
     final iv = _randomBytes(12);
     final key = await _deriveKey(pass, salt);
@@ -69,8 +93,8 @@ class CryptoService {
   }
 
   /// Encrypts each element of a list (e.g. recipient phone numbers).
-  Future<List<String>> encryptList(List<String> list) async =>
-      [for (final v in list) await encrypt(v)];
+  Future<List<String>> encryptList(List<String> list) =>
+      Future.wait(list.map(encrypt));
 
   /// Decrypts a value produced by [encrypt] (or by the Web App / Phone Agent).
   /// Non-encrypted values pass through unchanged; a wrong or missing passphrase
@@ -81,6 +105,24 @@ class CryptoService {
     if (pass.isEmpty) {
       throw StateError('encrypted; set the passphrase in Settings');
     }
+    final key = (pass, value);
+    if (_opened.length >= _maxOpened) _opened.clear();
+    try {
+      // A failure is remembered too: the wrong passphrase stays wrong, and is
+      // as slow to find out about as the right one.
+      return await (_opened[key] ??= _inBackground(_open, pass, value));
+    } on IsolateSpawnException {
+      _opened.remove(key); // says nothing about the value
+      rethrow;
+    }
+  }
+
+  /// Values opened so far, by passphrase and ciphertext. Bounded only so that a
+  /// session left running for weeks doesn't hold every message it ever showed.
+  final _opened = <(String, String), Future<String>>{};
+  static const _maxOpened = 1000;
+
+  static Future<String> _open(String pass, String value) async {
     final packed = base64.decode(value.substring(_prefix.length));
     final salt = packed.sublist(0, 16);
     final iv = packed.sublist(16, 28);
@@ -108,9 +150,55 @@ class CryptoService {
   }
 
   /// [tryDecrypt] over a list of values (e.g. a message's recipients).
-  Future<List<String>> tryDecryptList(Iterable<Object?> values) async =>
-      [for (final v in values) await tryDecrypt(v)];
+  Future<List<String>> tryDecryptList(Iterable<Object?> values) =>
+      Future.wait(values.map(tryDecrypt));
 
-  Uint8List _randomBytes(int n) =>
+  /// How many derivations run at once. Leaves a core for the UI.
+  static final _parallel = (Platform.numberOfProcessors - 1).clamp(2, 4);
+
+  /// Runs [open] over [rows] in order, a few at a time, until [stopped]: a list
+  /// nobody is looking at any more shouldn't keep the phone busy.
+  static Future<void> openEach<T>(
+    Iterable<T> rows,
+    Future<void> Function(T row) open, {
+    required bool Function() stopped,
+  }) async {
+    final next = rows.iterator;
+    Future<void> worker() async {
+      while (!stopped() && next.moveNext()) {
+        await open(next.current);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < _parallel; i++) worker()]);
+  }
+
+  static int _running = 0;
+  static final _waiting = Queue<Completer<void>>();
+
+  static Future<String> _inBackground(
+    Future<String> Function(String pass, String value) work,
+    String pass,
+    String value,
+  ) async {
+    if (_running >= _parallel) {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future; // whoever finishes hands its place over
+    } else {
+      _running++;
+    }
+    try {
+      return await Isolate.run(() => work(pass, value));
+    } finally {
+      if (_waiting.isEmpty) {
+        _running--;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
+  }
+
+  static Uint8List _randomBytes(int n) =>
       Uint8List.fromList(SecretKeyData.random(length: n).bytes);
 }

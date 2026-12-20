@@ -24,6 +24,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
   String? _error;
   Timer? _timer;
 
+  /// Counts loads, so that one overtaken by a newer — or by a removal, which it
+  /// would undo on screen — knows to drop its answer.
+  int _seq = 0;
+  int _inFlight = 0;
+
   @override
   void initState() {
     super.initState();
@@ -46,26 +51,33 @@ class _DevicesScreenState extends State<DevicesScreen> {
   /// [quiet] refreshes without flashing the spinner — used by the poller so a
   /// background refresh doesn't make the list blink every 10s.
   Future<void> _load({bool quiet = false}) async {
+    // On a connection slower than the poll, each one would overtake the last
+    // and no answer would ever be shown.
+    if (quiet && _inFlight > 0) return;
+    _inFlight++;
+    final seq = ++_seq;
     if (!quiet && mounted) setState(() => _loading = true);
     try {
       final res = await apiClient.get('/devices');
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _devices = itemsOf(res);
         _error = null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _error = describeError(e);
         _loading = false;
       });
+    } finally {
+      _inFlight--;
     }
   }
 
   Future<void> _remove(Map<String, dynamic> d) async {
-    final label = (d['name'] ?? d['device_id'] ?? '').toString();
+    final label = _firstFilled([d['name'], d['device_id']]);
     final ok = await confirmDialog(
       context,
       title: 'Remove device',
@@ -76,8 +88,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
     try {
       await apiClient.delete('/devices/${d['id']}');
       if (!mounted) return;
-      setState(() => _devices =
-          _devices.where((x) => x['id'] != d['id']).toList(growable: false));
+      setState(() {
+        _seq++;
+        _loading = false;
+        _devices =
+            _devices.where((x) => x['id'] != d['id']).toList(growable: false);
+      });
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -86,9 +102,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
     }
   }
 
+  /// The API Server sends a field the phone didn't report as "", not null.
+  static String _firstFilled(List<Object?> values) => values
+      .map((v) => (v ?? '').toString())
+      .firstWhere((v) => v.isNotEmpty, orElse: () => '');
+
   static String _simLabel(Map<String, dynamic> sim) {
     final parts = ['Slot ${sim['slot']}'];
-    final name = (sim['carrier'] ?? sim['display_name'] ?? '').toString();
+    final name = _firstFilled([sim['carrier'], sim['display_name']]);
     if (name.isNotEmpty) parts.add(name);
     final number = (sim['number'] ?? '').toString();
     if (number.isNotEmpty) parts.add(number);

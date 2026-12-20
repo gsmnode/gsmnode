@@ -6,9 +6,14 @@
          install: the app runs unlocked on a phone without a sensor. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- No backup: the preferences hold the session token and the E2E passphrase,
+         which Settings promises never leaves this phone. allowBackup stops cloud
+         backup; from Android 12 on, moving to a new phone has rules of its own. -->
     <application
         android:label="gsmnode app"
         android:name="${applicationName}"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"

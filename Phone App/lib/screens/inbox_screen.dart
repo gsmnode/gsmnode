@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../main.dart';
 import '../services/api_client.dart';
+import '../services/crypto_service.dart';
 import '../theme.dart';
 import '../widgets/ui.dart';
 
@@ -17,13 +19,28 @@ class InboxScreen extends StatefulWidget {
   State<InboxScreen> createState() => _InboxScreenState();
 }
 
-/// An inbox item plus the plaintext to show for it.
+/// An inbox item plus the plaintext to show for it, which for an encrypted one
+/// arrives after the row does.
 class _Row {
-  _Row(this.raw, this.phoneNumber, this.message);
+  _Row(this.raw)
+      : phoneNumber = _preview(raw, raw['phone_number']),
+        message = _preview(raw, raw['message']);
 
   final Map<String, dynamic> raw;
-  final String phoneNumber;
-  final String message;
+  String phoneNumber;
+  String message;
+
+  static String _preview(Map<String, dynamic> raw, Object? value) =>
+      raw['encrypted'] == true
+          ? CryptoService.preview(value)
+          : (value ?? '').toString();
+
+  bool get encrypted => raw['encrypted'] == true;
+
+  Future<(String, String)> open() => (
+        crypto.tryDecrypt(raw['phone_number']),
+        crypto.tryDecrypt(raw['message']),
+      ).wait;
 
   /// The API Server leaves `type` off plain SMS.
   String get type => (raw['type'] ?? 'sms').toString();
@@ -35,6 +52,9 @@ class _InboxScreenState extends State<InboxScreen> {
   String? _error;
   String _tab = 'all';
 
+  /// Counts loads, so that one overtaken by a newer knows to drop its answer.
+  int _seq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -42,30 +62,32 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   Future<void> _load() async {
+    final seq = ++_seq;
+    bool stale() => !mounted || seq != _seq;
     if (mounted) setState(() => _loading = true);
     try {
       final res = await apiClient.get('/inbox');
-      final rows = <_Row>[];
-      for (final m in itemsOf(res)) {
-        final encrypted = m['encrypted'] == true;
-        rows.add(_Row(
-          m,
-          encrypted
-              ? await crypto.tryDecrypt(m['phone_number'])
-              : (m['phone_number'] ?? '').toString(),
-          encrypted
-              ? await crypto.tryDecrypt(m['message'])
-              : (m['message'] ?? '').toString(),
-        ));
-      }
-      if (!mounted) return;
+      if (stale()) return;
+      final rows = itemsOf(res).map(_Row.new).toList();
       setState(() {
         _rows = rows;
         _error = null;
         _loading = false;
       });
+      unawaited(CryptoService.openEach(
+        rows.where((r) => r.encrypted),
+        (r) async {
+          final (phoneNumber, message) = await r.open();
+          if (stale()) return;
+          setState(() {
+            r.phoneNumber = phoneNumber;
+            r.message = message;
+          });
+        },
+        stopped: stale,
+      ));
     } catch (e) {
-      if (!mounted) return;
+      if (stale()) return;
       setState(() {
         _error = describeError(e);
         _loading = false;

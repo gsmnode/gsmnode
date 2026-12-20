@@ -67,7 +67,7 @@ order and grouping are carried over unchanged, API-status footer included.
   heartbeat-derived and changes with nobody looking.
 - **Send SMS** — queue an SMS, data SMS or MMS: multiple recipients, device and
   SIM slot, optional end-to-end encryption. MMS attachments are picked from the
-  phone's photo/video library.
+  phone's photo/video library — up to 20, 5 MB each and 23 MB together.
 - **Calls** — place a call on a device, and browse the call log filtered by
   direction.
 - **Messages** — outbound history with live status, filterable by status.
@@ -127,7 +127,8 @@ the lifecycle against a fake prompt — none of it needs a device.
 ## End-to-end encryption
 
 Set the passphrase under **Settings → End-to-end encryption**. It is stored on
-this device only and never sent anywhere. `services/crypto_service.dart`
+this device only and never sent anywhere — Android's backup and phone-to-phone
+transfer are told to leave the app's data out too. `services/crypto_service.dart`
 implements the same scheme as the Web App's `crypto.js` and the Phone Agent's
 `crypto_service.dart` — PBKDF2-HMAC-SHA256 (150 000 iterations) into AES-256-GCM,
 wrapped as `gsmenc:v1:` + base64(salt‖iv‖ct) — so the three surfaces interoperate.
@@ -135,6 +136,17 @@ Enter the *same* passphrase everywhere that must read the messages.
 
 Message text and recipient numbers are encrypted; MMS subjects, MMS attachments
 and data-SMS payloads deliberately are not, matching the other two surfaces.
+
+Each value carries its own salt, so opening one costs a full key derivation.
+Those run in background isolates, rows fill in as they are opened, and a value
+opened once is remembered for as long as the app runs.
+
+## Session
+
+The token is renewed on every launch, so a console in regular use stays signed
+in. If the server rejects it — it expired, or the password was changed elsewhere —
+the app signs out and the login screen says so. A server that is merely
+unreachable changes nothing. Changing your own password keeps you signed in here.
 
 ## Code layout
 

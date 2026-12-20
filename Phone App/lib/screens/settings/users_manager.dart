@@ -32,6 +32,9 @@ class _UsersManagerState extends State<UsersManager> {
   String _role = 'user';
   String _org = '';
 
+  /// Counts loads, so that one overtaken by a newer knows to drop its answer.
+  int _seq = 0;
+
   bool get _isSuperadmin => auth.user?.isSuperadmin ?? false;
   List<String> get _roles =>
       _isSuperadmin ? const ['user', 'admin', 'superadmin'] : const ['user', 'admin'];
@@ -51,19 +54,20 @@ class _UsersManagerState extends State<UsersManager> {
   }
 
   Future<void> _load() async {
+    final seq = ++_seq;
     try {
       final results = await Future.wait([
         apiClient.get('/users'),
         apiClient.get('/orgs'),
       ]);
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _users = itemsOf(results[0], 'users');
         _orgs = itemsOf(results[1], 'organizations');
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() => _error = describeError(e));
     }
   }
@@ -128,7 +132,7 @@ class _UsersManagerState extends State<UsersManager> {
       title: 'Delete user',
       message: 'Delete ${u['email']}? This cannot be undone.',
     );
-    if (!ok) return;
+    if (!ok || !mounted) return;
     setState(() {
       _busy = true;
       _error = null;

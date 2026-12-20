@@ -33,6 +33,10 @@ class ApiClient {
   ApiClient(this.storage, {http.Client? client})
       : _http = client ?? http.Client();
 
+  /// Called when the server refuses the token the app is still signed in with.
+  /// [AuthStore] ends the session on it.
+  void Function()? onTokenRejected;
+
   String get _base => (storage.apiBase ?? '').replaceAll(RegExp(r'/+$'), '');
 
   Map<String, String> _headers({bool json = false}) {
@@ -52,6 +56,7 @@ class ApiClient {
 
   Future<dynamic> _send(String method, String path, [Object? body]) async {
     final uri = Uri.parse('$_base/api$path');
+    final token = storage.jwt ?? '';
     final request = http.Request(method, uri)
       ..headers.addAll(_headers(json: body != null));
     if (body != null) request.body = jsonEncode(body);
@@ -61,6 +66,11 @@ class ApiClient {
       res = await http.Response.fromStream(await _http.send(request));
     } catch (e) {
       throw ApiException(0, 'Cannot reach the API Server at $_base');
+    }
+    // Only a verdict on the current token counts: an answer to a request sent
+    // before the token was replaced says nothing about the new one.
+    if (res.statusCode == 401 && token.isNotEmpty && token == storage.jwt) {
+      onTokenRejected?.call();
     }
     return _decode(res);
   }
@@ -75,14 +85,32 @@ class ApiClient {
       }
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      final msg = (data is Map && data['error'] != null)
-          ? data['error'].toString()
-          : (res.reasonPhrase?.isNotEmpty ?? false)
+      final msg = _errorText(data) ??
+          ((res.reasonPhrase?.isNotEmpty ?? false)
               ? res.reasonPhrase!
-              : 'HTTP ${res.statusCode}';
+              : 'HTTP ${res.statusCode}');
       throw ApiException(res.statusCode, msg);
     }
     return data;
+  }
+
+  /// The message in an error body, or null when it carries none. The API Server
+  /// sends `{error}`, except where it relays PocketBase's own
+  /// `{message, data: {field: {message}}}` — a duplicate email, say — whose
+  /// field is the part worth reading.
+  static String? _errorText(dynamic data) {
+    if (data is! Map) return null;
+    if (data['error'] != null) return data['error'].toString();
+    final fields = data['data'];
+    if (fields is Map) {
+      for (final MapEntry(:key, :value) in fields.entries) {
+        if (value is Map && value['message'] != null) {
+          return '$key: ${value['message']}';
+        }
+      }
+    }
+    final message = (data['message'] ?? '').toString();
+    return message.isEmpty ? null : message;
   }
 }
 

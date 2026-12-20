@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../config.dart';
 import '../main.dart';
 import '../services/api_client.dart';
 import '../theme.dart';
@@ -22,6 +23,27 @@ class _Attachment {
   final String contentType;
   final String data; // base64, no data: prefix
   final int size;
+}
+
+/// Why a file of [size] bytes cannot join attachments of sizes [others], or null
+/// when it can. Checked here because the server only sees the whole request, and
+/// by then the upload has been paid for.
+@visibleForTesting
+String? attachmentProblem(String filename, int size, List<int> others) {
+  const mb = 1024 * 1024;
+  if (size > AppConfig.maxAttachmentMb * mb) {
+    return '$filename is ${(size / mb).toStringAsFixed(1)} MB. An attachment can '
+        'be at most ${AppConfig.maxAttachmentMb} MB.';
+  }
+  if (others.length >= AppConfig.maxAttachments) {
+    return 'A message can carry at most ${AppConfig.maxAttachments} attachments.';
+  }
+  if (others.fold(size, (sum, s) => sum + s) >
+      AppConfig.maxAttachmentsTotalMb * mb) {
+    return '$filename does not fit: the attachments of one message can be at '
+        'most ${AppConfig.maxAttachmentsTotalMb} MB together.';
+  }
+  return null;
 }
 
 /// Queue an outbound SMS, data SMS or MMS — the phone's `Send.vue`.
@@ -113,7 +135,17 @@ class _SendScreenState extends State<SendScreen> {
     if (picked.isEmpty) return;
     // The API takes attachment bytes inline, base64-encoded.
     final added = <_Attachment>[];
+    String? problem;
     for (final f in picked) {
+      final refused = attachmentProblem(
+        f.name,
+        await f.length(),
+        [for (final a in _attachments) a.size, for (final a in added) a.size],
+      );
+      if (refused != null) {
+        problem ??= refused;
+        continue;
+      }
       final bytes = await f.readAsBytes();
       added.add(_Attachment(
         filename: f.name,
@@ -123,7 +155,10 @@ class _SendScreenState extends State<SendScreen> {
       ));
     }
     if (!mounted) return;
-    setState(() => _attachments.addAll(added));
+    setState(() {
+      _attachments.addAll(added);
+      _error = problem;
+    });
   }
 
   static String? _extensionOf(String name) {

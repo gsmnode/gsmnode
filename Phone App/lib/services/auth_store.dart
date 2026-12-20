@@ -63,6 +63,7 @@ class AppUser {
 /// re-gates the UI without a re-login.
 class AuthStore extends ChangeNotifier {
   AuthStore(this.api, this.storage) {
+    api.onTokenRejected = () => _signOut(expired: true);
     final raw = storage.userJson;
     if (raw != null && raw.isNotEmpty) {
       try {
@@ -81,12 +82,18 @@ class AuthStore extends ChangeNotifier {
 
   bool get isAuthenticated => storage.isAuthenticated;
 
+  /// Whether the last session was ended by the server rather than by the user,
+  /// so the login screen can say why it is showing.
+  bool get expired => _expired;
+  bool _expired = false;
+
   Future<AppUser> login(String email, String password) async {
     final res = await api.post('/auth/login', {
       'email': email,
       'password': password,
     }) as Map<String, dynamic>;
     storage.jwt = res['access_token'] as String?;
+    _expired = false;
     _persist(AppUser.fromJson((res['user'] as Map).cast<String, dynamic>()));
     return _user!;
   }
@@ -109,7 +116,41 @@ class AuthStore extends ChangeNotifier {
     return _user!;
   }
 
-  Future<void> logout() async {
+  /// Trades the stored token for a fresh one, so a console in regular use never
+  /// reaches its token's expiry. Run on launch, and best-effort: a server that
+  /// is away leaves the session as it was, and one that rejects the token ends
+  /// it through [ApiClient.onTokenRejected] like any other call would.
+  Future<void> renew() async {
+    final sent = storage.jwt ?? '';
+    if (sent.isEmpty) return;
+    try {
+      final res = await api.post('/auth/refresh') as Map<String, dynamic>;
+      final token = (res['access_token'] ?? '').toString();
+      // Signed out, or in again, while this was in flight.
+      if (token.isEmpty || storage.jwt != sent) return;
+      storage.jwt = token;
+      _persist(AppUser.fromJson((res['user'] as Map).cast<String, dynamic>()));
+    } catch (_) {
+      // The next launch tries again.
+    }
+  }
+
+  /// Changes the caller's password. Doing so revokes every token the account
+  /// had, this one included, so the server answers with its replacement.
+  Future<void> changePassword(String current, String next) async {
+    final sent = storage.jwt;
+    final res = await api.post('/auth/change-password', {
+      'oldPassword': current,
+      'newPassword': next,
+    });
+    final token = res is Map ? (res['access_token'] ?? '').toString() : '';
+    if (token.isNotEmpty && storage.jwt == sent) storage.jwt = token;
+  }
+
+  Future<void> logout() => _signOut(expired: false);
+
+  Future<void> _signOut({required bool expired}) async {
+    _expired = expired;
     _user = null;
     await storage.clearSession();
     notifyListeners();

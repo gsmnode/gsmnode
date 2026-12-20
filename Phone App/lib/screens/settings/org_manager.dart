@@ -32,6 +32,9 @@ class _OrgManagerState extends State<OrgManager> {
   /// The org id being renamed, `'new'` for the create form, or null for none.
   String? _editing;
 
+  /// Counts loads, so that one overtaken by a newer knows to drop its answer.
+  int _seq = 0;
+
   bool get _isSuperadmin => auth.user?.isSuperadmin ?? false;
   bool get _isManager => auth.user?.isManager ?? false;
   bool get _showCreateOwn =>
@@ -51,6 +54,7 @@ class _OrgManagerState extends State<OrgManager> {
   }
 
   Future<void> _load() async {
+    final seq = ++_seq;
     // Only managers may list organizations; an org-less user just gets the form.
     if (!_isManager) {
       if (mounted) setState(() => _orgs = const []);
@@ -58,13 +62,13 @@ class _OrgManagerState extends State<OrgManager> {
     }
     try {
       final res = await apiClient.get('/orgs');
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _orgs = itemsOf(res, 'organizations');
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() => _error = describeError(e));
     }
   }
@@ -124,7 +128,7 @@ class _OrgManagerState extends State<OrgManager> {
               'and become a regular user. This cannot be undone.'
           : 'Delete organization "${o['name']}"? This cannot be undone.',
     );
-    if (!ok) return;
+    if (!ok || !mounted) return;
     setState(() {
       _busy = true;
       _error = null;

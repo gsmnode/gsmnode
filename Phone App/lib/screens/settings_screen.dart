@@ -149,10 +149,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     setState(() => _passwordSaving = true);
     try {
-      await apiClient.post('/auth/change-password', {
-        'oldPassword': _oldPassword.text,
-        'newPassword': _newPassword.text,
-      });
+      await auth.changePassword(_oldPassword.text, _newPassword.text);
       if (!mounted) return;
       setState(() {
         _oldPassword.clear();

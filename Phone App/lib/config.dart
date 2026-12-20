@@ -20,4 +20,11 @@ class AppConfig {
   /// that the excursions the app itself causes — the photo picker on an MMS, a
   /// glance at another app — don't demand a fingerprint on the way back.
   static const Duration appLockGrace = Duration(seconds: 30);
+
+  /// What the API Server takes on one MMS: this many files, each up to this
+  /// size. The total is what still fits the 32 MB it accepts for a request once
+  /// the bytes have grown by a third as base64.
+  static const int maxAttachments = 20;
+  static const int maxAttachmentMb = 5;
+  static const int maxAttachmentsTotalMb = 23;
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'config.dart';
@@ -28,6 +30,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await bootstrapServices();
   runApp(const GsmNodeConsoleApp());
+  // Not awaited: the app opens on the stored session whether or not there is a
+  // server in reach to renew it.
+  unawaited(auth.renew());
 }
 
 /// Builds the service graph. Split out of [main] so tests can stand the app up

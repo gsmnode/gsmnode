@@ -27,6 +27,9 @@ class _CallsScreenState extends State<CallsScreen> {
   String? _logError;
   String _filter = 'all'; // all | incoming | outgoing
 
+  /// Counts loads, so that one overtaken by a newer knows to drop its answer.
+  int _seq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -51,17 +54,18 @@ class _CallsScreenState extends State<CallsScreen> {
   }
 
   Future<void> _loadLog() async {
+    final seq = ++_seq;
     if (mounted) setState(() => _logLoading = true);
     try {
       final res = await apiClient.get('/calls');
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _calls = itemsOf(res);
         _logError = null;
         _logLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _logError = describeError(e);
         _logLoading = false;

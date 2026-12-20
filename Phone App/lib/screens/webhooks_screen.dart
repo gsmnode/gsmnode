@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../main.dart';
@@ -37,6 +39,9 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
   String? _error;
   String _event = _events.first;
 
+  /// Counts loads, so that one overtaken by a newer knows to drop its answer.
+  int _seq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -50,17 +55,18 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
   }
 
   Future<void> _load() async {
+    final seq = ++_seq;
     if (mounted) setState(() => _loading = true);
     try {
       final res = await apiClient.get('/webhooks');
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _hooks = itemsOf(res);
         _error = null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() {
         _error = describeError(e);
         _loading = false;
@@ -86,6 +92,8 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
         _hooks = [hook.cast<String, dynamic>(), ..._hooks];
         _url.clear();
       });
+      // A load still under way was asked before this one existed.
+      if (_loading) unawaited(_load());
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = describeError(e));

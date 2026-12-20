@@ -32,7 +32,8 @@ class _LoginScreenState extends State<LoginScreen> {
   late bool _showServer = storage.apiBase == AppConfig.defaultApiBase;
   bool _showPassword = false;
   bool _busy = false;
-  String? _error;
+  String? _error =
+      auth.expired ? 'Your session has expired. Sign in again.' : null;
 
   @override
   void dispose() {
