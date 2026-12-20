@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 
 	"smsgateway/apiserver/internal/pb"
@@ -78,6 +79,14 @@ func (s *Server) identify(ctx context.Context, token string) (*callerIdentity, i
 	}, http.StatusOK, nil
 }
 
+// writePocketBaseDown answers a request that PocketBase could not be asked about.
+// The cause goes to the log only: it spells out PocketBase's address, and the
+// caller has not been authenticated.
+func writePocketBaseDown(w http.ResponseWriter, err error) {
+	log.Printf("cannot reach PocketBase: %v", err)
+	writeError(w, http.StatusBadGateway, "cannot reach PocketBase")
+}
+
 // authenticate resolves and validates the caller, writing the error response
 // itself and returning ok=false when the request should not proceed.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*callerIdentity, bool) {
@@ -88,7 +97,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*callerId
 	}
 	who, status, err := s.identify(r.Context(), token)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "cannot reach PocketBase", "detail": err.Error()})
+		writePocketBaseDown(w, err)
 		return nil, false
 	}
 	if status != http.StatusOK || who == nil {
@@ -190,7 +199,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "cannot reach PocketBase", "detail": err.Error()})
+		writePocketBaseDown(w, err)
 		return
 	}
 
@@ -213,7 +222,8 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	who, status, err := s.identify(r.Context(), token)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"valid": false, "detail": err.Error()})
+		log.Printf("cannot reach PocketBase: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]any{"valid": false, "error": "cannot reach PocketBase"})
 		return
 	}
 	if status != http.StatusOK || who == nil {
@@ -237,7 +247,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		err = fmt.Errorf("auth refresh: HTTP %d", status)
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "cannot reach PocketBase", "detail": err.Error()})
+		writePocketBaseDown(w, err)
 		return
 	}
 	if status != http.StatusOK || res == nil {

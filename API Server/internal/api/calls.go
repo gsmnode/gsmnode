@@ -189,9 +189,13 @@ func (s *Server) handleReportCall(w http.ResponseWriter, r *http.Request) {
 	if req.Duration != nil {
 		fields["duration"] = *req.Duration
 	}
-	rec, err := s.pb.Create(r.Context(), colCalls, fields)
+	rec, repeated, err := s.createReported(r, colCalls, device, fields, nil)
 	if err != nil {
 		writeUpstreamError(w, err)
+		return
+	}
+	if repeated {
+		writeJSON(w, http.StatusOK, recordToCall(rec))
 		return
 	}
 

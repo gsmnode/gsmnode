@@ -8,6 +8,7 @@ import { request, me, isSuperadmin } from "../api";
 // those limits, but the server is what enforces them.
 const users = ref([]);
 const orgs = ref([]);
+const loaded = ref(false); // until then an empty list says nothing
 const error = ref("");
 const busy = ref(false);
 const editing = ref(null); // user id being edited, or "new"
@@ -22,6 +23,7 @@ async function load() {
     const [u, o] = await Promise.all([request("/api/users"), request("/api/orgs")]);
     users.value = u.users || [];
     orgs.value = o.organizations || [];
+    loaded.value = true;
     error.value = "";
   } catch (e) {
     error.value = e.message;
@@ -161,9 +163,9 @@ const roleClass = (r) =>
       </div>
     </div>
 
-    <p v-if="!users.length" class="px-5 py-6 text-center text-sm text-muted">No users yet.</p>
+    <p v-if="loaded && !users.length" class="px-5 py-6 text-center text-sm text-muted">No users yet.</p>
 
-    <table v-else class="w-full text-left text-sm">
+    <table v-else-if="users.length" class="w-full text-left text-sm">
       <thead>
         <tr class="gn-eyebrow">
           <th class="px-5 py-2.5 font-medium">Email</th>

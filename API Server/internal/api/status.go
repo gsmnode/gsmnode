@@ -63,6 +63,9 @@ func probe(ctx context.Context, url string) svcHealth {
 // and the Web App). Both are probed server-side and in parallel, so the browser
 // never has to reach either directly and a slow upstream doesn't add to a fast
 // one's latency.
+//
+// The endpoint is public, but where PocketBase lives is nobody's business except
+// a superadmin's: anyone else is told only whether it is up.
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	pbURL, _, _ := s.pbSettings()
 	var pbHealth, web svcHealth
@@ -72,9 +75,23 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	go func() { defer wg.Done(); web = probe(r.Context(), s.webAppURL()+"/healthz") }()
 	wg.Wait()
 
+	if !s.isSuperadminRequest(r) {
+		pbHealth.URL, pbHealth.Error = "", ""
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiServer":  svcHealth{Status: "ok"},
 		"pocketBase": pbHealth,
 		"webApp":     web,
 	})
+}
+
+// isSuperadminRequest reports whether the request carries a superadmin's token,
+// for a public endpoint that says more to one.
+func (s *Server) isSuperadminRequest(r *http.Request) bool {
+	token := bearerToken(r)
+	if token == "" {
+		return false
+	}
+	who, status, err := s.identify(r.Context(), token)
+	return err == nil && status == http.StatusOK && who != nil && who.isSuperadmin()
 }

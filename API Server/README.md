@@ -135,6 +135,7 @@ are the exception: those are opaque random strings issued by this server
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/health` | Readiness probe (public) |
+| `GET` | `/api/status` | Health of this server, PocketBase and the Web App (public; PocketBase's address and error only with a superadmin's token) |
 | `POST` | `/api/auth/login` | `{email, password}` → JWT + user |
 | `POST` | `/api/auth/refresh` | New JWT (auth) |
 | `GET` | `/api/auth/me` | Current user |
@@ -197,10 +198,20 @@ zone — or the request gets `400`.
 |---|---|---|
 | `POST` | `/api/mobile/v1/device` | Register device (auth: **user JWT**) → returns `auth_token` |
 | `POST` | `/api/mobile/v1/ping` | Heartbeat (auth: device token). Optional body `{sims: [...]}` advertises the device's SIM slots |
-| `GET` | `/api/mobile/v1/messages` | Pull pending messages that are due; marks them `Processed` |
+| `GET` | `/api/mobile/v1/messages` | Pull pending messages that are due; marks them `Processed`. `?redeliver=1` repeats the ones still `Processed` (see below) |
 | `PATCH` | `/api/mobile/v1/messages/{id}` | Report `{status, error?}` (`Sent`/`Delivered`/`Failed`) |
 | `POST` | `/api/mobile/v1/inbox` | Report received SMS/data/MMS `{type?, phone_number, message, data_payload?, data_port?, subject?, attachments?, received_at?, sim_slot?, encrypted?}` |
 | `POST` | `/api/mobile/v1/calls` | Report a call event `{phone_number, direction, status, sim_slot?, duration?, started_at?}` |
+
+**Lost answers.** A phone's connection can drop after the server has acted but
+before the phone hears of it. Two things make it safe to ask again:
+
+- `POST …/inbox` and `…/calls` take an `Idempotency-Key` header naming the event.
+  The first request with a key gets `201`; a repeat gets `200` and the stored
+  record, and fires no webhooks. Without the header every request is stored.
+- `GET …/messages?redeliver=1` also returns messages handed out earlier that the
+  device has not reported on. Only use it in a client that remembers which message
+  ids it has begun to send, or it will send them twice.
 
 ### Multiple SIM cards
 

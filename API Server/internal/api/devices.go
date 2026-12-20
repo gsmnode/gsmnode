@@ -113,7 +113,7 @@ func (s *Server) deviceScope(ctx context.Context, who *callerIdentity, widen boo
 		return mine, nil, nil
 	}
 
-	opt := pb.ListOptions{Sort: "email", PerPage: 500}
+	opt := pb.ListOptions{Sort: "id"}
 	if !who.isSuperadmin() {
 		// Admin: scoped to their organization. An org-less admin manages nobody,
 		// so the widened view collapses back to their own devices.
@@ -122,7 +122,7 @@ func (s *Server) deviceScope(ctx context.Context, who *callerIdentity, widen boo
 		}
 		opt.Filter = "organization = " + pbQuote(who.OrgID)
 	}
-	res, err := s.pb.List(ctx, colUsers, opt)
+	res, err := s.pb.ListAll(ctx, colUsers, opt)
 	if err != nil {
 		return "", nil, err
 	}
@@ -150,10 +150,9 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		writeUpstreamError(w, err)
 		return
 	}
-	res, err := s.pb.List(r.Context(), colDevices, pb.ListOptions{
-		Filter:  filter,
-		Sort:    "-created",
-		PerPage: 200,
+	res, err := s.pb.ListAll(r.Context(), colDevices, pb.ListOptions{
+		Filter: filter,
+		Sort:   "-created,id",
 	})
 	if err != nil {
 		writeUpstreamError(w, err)

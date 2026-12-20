@@ -5,6 +5,7 @@ import { isSuperadmin, request } from "../api";
 // Listing is manager-scoped (an admin sees only their own org); creating,
 // renaming and deleting are superadmin-only, matching the server's gates.
 const orgs = ref([]);
+const loaded = ref(false); // until then an empty list says nothing
 const error = ref("");
 const busy = ref(false);
 const editing = ref(null); // org id, or "new"
@@ -14,6 +15,7 @@ async function load() {
   try {
     const out = await request("/api/orgs");
     orgs.value = out.organizations || [];
+    loaded.value = true;
     error.value = "";
   } catch (e) {
     error.value = e.message;
@@ -104,9 +106,9 @@ async function remove(o) {
       </div>
     </div>
 
-    <p v-if="!orgs.length" class="px-5 py-6 text-center text-sm text-muted">No organizations yet.</p>
+    <p v-if="loaded && !orgs.length" class="px-5 py-6 text-center text-sm text-muted">No organizations yet.</p>
 
-    <table v-else class="w-full text-left text-sm">
+    <table v-else-if="orgs.length" class="w-full text-left text-sm">
       <thead>
         <tr class="gn-eyebrow">
           <th class="px-5 py-2.5 font-medium">Name</th>

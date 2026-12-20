@@ -6,6 +6,7 @@ import { request } from "../api";
 // ConfigFields), so the form below is generated rather than hard-coded — that's
 // what lets an external plugin be added without touching this panel.
 const plugins = ref([]);
+const loaded = ref(false); // until then an empty list says nothing
 const error = ref("");
 const busy = ref(false);
 const open = ref(null); // name of the expanded plugin
@@ -18,6 +19,7 @@ async function load() {
   try {
     const out = await request("/api/admin/plugins");
     plugins.value = out.plugins || [];
+    loaded.value = true;
     error.value = "";
   } catch (e) {
     error.value = e.message;
@@ -157,7 +159,7 @@ const healthClass = (s) =>
 
     <p v-if="error" class="border-b border-subtle px-5 py-3 text-xs text-danger">{{ error }}</p>
 
-    <p v-if="!plugins.length" class="px-5 py-6 text-center text-sm text-muted">
+    <p v-if="loaded && !plugins.length" class="px-5 py-6 text-center text-sm text-muted">
       No plugins available.
     </p>
 

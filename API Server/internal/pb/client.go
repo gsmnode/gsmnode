@@ -331,6 +331,25 @@ func (c *Client) List(ctx context.Context, collection string, opt ListOptions) (
 	return &out, nil
 }
 
+// ListAll is List for callers that need every match: it reads page after page
+// and returns them as one. opt.Page and opt.PerPage are ignored. The sort should
+// be total (end in a unique field), or a record can slip between two pages.
+func (c *Client) ListAll(ctx context.Context, collection string, opt ListOptions) (*ListResult, error) {
+	opt.PerPage = 500
+	all := &ListResult{}
+	for opt.Page = 1; ; opt.Page++ {
+		res, err := c.List(ctx, collection, opt)
+		if err != nil {
+			return nil, err
+		}
+		all.Items = append(all.Items, res.Items...)
+		all.TotalItems = res.TotalItems
+		if len(res.Items) == 0 || len(all.Items) >= res.TotalItems {
+			return all, nil
+		}
+	}
+}
+
 // FindFirst returns the first record matching filter, or (nil, nil) if none.
 func (c *Client) FindFirst(ctx context.Context, collection, filter, sort string) (Record, error) {
 	res, err := c.List(ctx, collection, ListOptions{Filter: filter, Sort: sort, PerPage: 1})

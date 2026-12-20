@@ -30,7 +30,7 @@ func (s *Server) orgNameMap(ctx context.Context) map[string]string {
 	if !s.pb.Configured() {
 		return out
 	}
-	res, err := s.pb.List(ctx, colOrgs, pb.ListOptions{PerPage: 500})
+	res, err := s.pb.ListAll(ctx, colOrgs, pb.ListOptions{Sort: "id"})
 	if err != nil {
 		return out
 	}
@@ -56,7 +56,7 @@ func (s *Server) orgName(ctx context.Context, id string) string {
 // admins see only their own organization.
 func (s *Server) handleListOrgs(w http.ResponseWriter, r *http.Request) {
 	who := caller(r)
-	opt := pb.ListOptions{Sort: "name", PerPage: 500}
+	opt := pb.ListOptions{Sort: "name,id"}
 	if !who.isSuperadmin() {
 		// An org-less admin manages no organization.
 		if who.OrgID == "" {
@@ -65,7 +65,7 @@ func (s *Server) handleListOrgs(w http.ResponseWriter, r *http.Request) {
 		}
 		opt.Filter = "id = " + pbQuote(who.OrgID)
 	}
-	res, err := s.pb.List(r.Context(), colOrgs, opt)
+	res, err := s.pb.ListAll(r.Context(), colOrgs, opt)
 	if err != nil {
 		writeUpstreamError(w, err)
 		return

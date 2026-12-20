@@ -558,7 +558,7 @@ func (s *Server) emailToSMSIMAPTargets(ctx context.Context) ([]emailtosms.IMAPTa
 	if !ok {
 		return nil, nil
 	}
-	res, err := s.pb.List(ctx, colUsers, pb.ListOptions{PerPage: 500})
+	res, err := s.pb.ListAll(ctx, colUsers, pb.ListOptions{Sort: "id"})
 	if err != nil {
 		return nil, err
 	}

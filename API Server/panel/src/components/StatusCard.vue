@@ -3,14 +3,15 @@ import { ref, onMounted, onUnmounted, computed } from "vue";
 import { request } from "../api";
 
 // /api/status probes PocketBase and the Web App server-side, so the browser
-// never has to reach either directly.
+// never has to reach either directly. It is public, but only tells a superadmin
+// where PocketBase is.
 const status = ref(null);
 const error = ref("");
 let timer = null;
 
 async function check() {
   try {
-    status.value = await request("/api/status", { auth: false });
+    status.value = await request("/api/status");
     error.value = "";
   } catch (e) {
     status.value = null;
@@ -49,7 +50,7 @@ const pillFor = (s) =>
       <tbody>
         <tr v-for="row in rows" :key="row.key" class="border-t border-subtle first:border-t-0">
           <td class="px-5 py-3 font-medium text-primary">{{ row.label }}</td>
-          <td class="px-5 py-3 font-mono text-xs text-muted">{{ row.h?.url || "this process" }}</td>
+          <td class="px-5 py-3 font-mono text-xs text-muted">{{ row.h?.url || (row.key === "apiServer" ? "this process" : "") }}</td>
           <td class="px-5 py-3 text-right font-mono text-xs text-muted">
             {{ row.h?.latencyMs != null ? row.h.latencyMs + "ms" : "—" }}
           </td>

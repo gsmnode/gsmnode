@@ -157,9 +157,15 @@ func (s *Server) handleReceiveSMS(w http.ResponseWriter, r *http.Request) {
 	}
 	// The attachment bytes go to PocketBase file storage in the same request;
 	// see attachments.go.
-	rec, err := s.createWithAttachments(r.Context(), colInbox, fields, atts)
+	rec, repeated, err := s.createReported(r, colInbox, device, fields, atts)
 	if err != nil {
 		writeCreateError(w, err)
+		return
+	}
+	if repeated {
+		out := recordToInbox(rec)
+		out.Attachments = atts
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 

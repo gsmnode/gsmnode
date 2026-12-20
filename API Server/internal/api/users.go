@@ -54,7 +54,7 @@ func (s *Server) getUserRecord(r *http.Request, id string) (*userView, error) {
 // everyone; an admin sees only their own organization's members.
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	who := caller(r)
-	opt := pb.ListOptions{Sort: "email", PerPage: 500}
+	opt := pb.ListOptions{Sort: "email,id"}
 	if !who.isSuperadmin() {
 		// Admin: scope to their own organization. An org-less admin manages nobody.
 		if who.OrgID == "" {
@@ -63,7 +63,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		opt.Filter = "organization = " + pbQuote(who.OrgID)
 	}
-	res, err := s.pb.List(r.Context(), colUsers, opt)
+	res, err := s.pb.ListAll(r.Context(), colUsers, opt)
 	if err != nil {
 		writeUpstreamError(w, err)
 		return

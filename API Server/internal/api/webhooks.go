@@ -50,10 +50,9 @@ func recordToWebhook(rec pb.Record) webhookDTO {
 // handleListWebhooks lists the user's registered webhooks.
 func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request) {
 	uid, _ := userFromCtx(r.Context())
-	res, err := s.pb.List(r.Context(), colWebhooks, pb.ListOptions{
-		Filter:  "owner = " + pbQuote(uid),
-		Sort:    "-created",
-		PerPage: 200,
+	res, err := s.pb.ListAll(r.Context(), colWebhooks, pb.ListOptions{
+		Filter: "owner = " + pbQuote(uid),
+		Sort:   "-created,id",
 	})
 	if err != nil {
 		writeUpstreamError(w, err)
@@ -142,9 +141,9 @@ func (s *Server) dispatchWebhooks(owner, deviceID, event string, payload map[str
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		res, err := s.pb.List(ctx, colWebhooks, pb.ListOptions{
-			Filter:  "owner = " + pbQuote(owner) + " && event = " + pbQuote(event),
-			PerPage: 200,
+		res, err := s.pb.ListAll(ctx, colWebhooks, pb.ListOptions{
+			Filter: "owner = " + pbQuote(owner) + " && event = " + pbQuote(event),
+			Sort:   "id",
 		})
 		if err != nil {
 			log.Printf("webhook lookup failed for %s/%s: %v", owner, event, err)

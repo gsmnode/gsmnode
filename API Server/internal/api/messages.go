@@ -337,6 +337,11 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 // them Processed so they are not handed out twice. Messages scheduled for a
 // future time are withheld until they are due — the pull is the only gate on
 // schedule_at, since the device sends whatever it is handed.
+//
+// With ?redeliver=1 the answer also repeats messages handed out before that the
+// device has reported nothing about: the answer they were in may never have
+// arrived. Only for a device that remembers what it has sent, since it will also
+// be given messages it is still working on.
 func (s *Server) handlePullMessages(w http.ResponseWriter, r *http.Request) {
 	device := deviceFromCtx(r.Context())
 	deviceID := asString(device["id"])
@@ -353,6 +358,28 @@ func (s *Server) handlePullMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := make([]messageDTO, 0, len(res.Items))
+	if r.URL.Query().Get("redeliver") == "1" {
+		again, err := s.pb.List(r.Context(), colMessages, pb.ListOptions{
+			Filter:  "device = " + pbQuote(deviceID) + " && status = " + pbQuote(statusProcessed),
+			Sort:    "created",
+			PerPage: 200,
+		})
+		if err != nil {
+			writeUpstreamError(w, err)
+			return
+		}
+		for _, rec := range again.Items {
+			// Not written back: that would keep putting off its expiry.
+			atts, aerr := s.loadAttachments(r.Context(), colMessages, rec)
+			if aerr != nil {
+				log.Printf("pull: not repeating %s: %v", asString(rec["id"]), aerr)
+				continue
+			}
+			msg := recordToMessage(rec)
+			msg.Attachments = atts
+			out = append(out, msg)
+		}
+	}
 	for _, rec := range res.Items {
 		id := asString(rec["id"])
 		// Read the attachment bytes before claiming the message: the device
