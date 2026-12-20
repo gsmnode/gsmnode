@@ -1,13 +1,13 @@
 <script setup>
-import { ref, computed, onMounted } from "vue";
+import { ref, onMounted } from "vue";
 import { RefreshCw, ArrowDownLeft, MessageSquare, Binary, Image } from "@lucide/vue";
 import { api } from "../api";
 import { tryDecrypt } from "../crypto";
+import { usePagedList } from "../paging";
+import { fmtTime } from "../time";
 import PageHeader from "../components/PageHeader.vue";
+import LoadMore from "../components/LoadMore.vue";
 
-const items = ref([]); // decrypted, all types
-const loading = ref(true);
-const error = ref("");
 const tab = ref("all");
 
 const tabs = [
@@ -17,18 +17,13 @@ const tabs = [
   { id: "mms", label: "MMS", icon: Image },
 ];
 
-const counts = computed(() => ({
-  all: items.value.length,
-  sms: items.value.filter((m) => (m.type || "sms") === "sms").length,
-  data: items.value.filter((m) => m.type === "data").length,
-  mms: items.value.filter((m) => m.type === "mms").length,
-}));
+const counts = ref({}); // tab id -> total on the server, once known
 
-const visible = computed(() =>
-  tab.value === "all"
-    ? items.value
-    : items.value.filter((m) => (m.type || "sms") === tab.value)
-);
+async function fetchItems(id, query) {
+  const res = await api.get("/inbox?" + query + (id === "all" ? "" : "&type=" + id));
+  counts.value[id] = res.total;
+  return res;
+}
 
 function iconFor(type) {
   if (type === "data") return Binary;
@@ -36,29 +31,34 @@ function iconFor(type) {
   return MessageSquare;
 }
 
-async function load() {
-  loading.value = true;
-  error.value = "";
-  try {
-    const res = await api.get("/inbox");
-    const raw = res.items || [];
-    // Decrypt phone number + message for E2E items (best-effort).
-    items.value = await Promise.all(
-      raw.map(async (m) => ({
-        ...m,
-        phone_number: m.encrypted ? await tryDecrypt(m.phone_number) : m.phone_number,
-        message: m.encrypted ? await tryDecrypt(m.message) : m.message,
-      }))
-    );
-  } catch (e) {
-    error.value = e.message;
-  } finally {
-    loading.value = false;
+async function fetchPage(query) {
+  const res = await fetchItems(tab.value, query);
+  // Decrypt phone number + message for E2E items (best-effort).
+  const items = await Promise.all(
+    (res.items || []).map(async (m) => ({
+      ...m,
+      phone_number: m.encrypted ? await tryDecrypt(m.phone_number) : m.phone_number,
+      message: m.encrypted ? await tryDecrypt(m.message) : m.message,
+    }))
+  );
+  return { items, total: res.total };
+}
+
+const { items, loading, loadingMore, error, hasMore, load, restart, loadMore } =
+  usePagedList(fetchPage);
+
+// Reloads the open tab, and the counts on the others (one row each will do).
+function refresh() {
+  load();
+  for (const t of tabs) {
+    if (t.id !== tab.value) fetchItems(t.id, "per_page=1").catch(() => {});
   }
 }
 
-function fmt(ts) {
-  return ts ? new Date(ts).toLocaleString() : "—";
+function setTab(id) {
+  if (tab.value === id) return;
+  tab.value = id;
+  restart();
 }
 
 // Decode a base64 data-SMS payload to a readable preview, falling back to the
@@ -81,14 +81,14 @@ function attachmentHref(a) {
   return `data:${a.content_type || "application/octet-stream"};base64,${a.data}`;
 }
 
-onMounted(load);
+onMounted(refresh);
 </script>
 
 <template>
   <div>
     <PageHeader title="Inbox" subtitle="Incoming SMS, data SMS, and MMS received by your devices">
       <template #actions>
-        <button class="gn-btn-sec gn-btn-sm" @click="load">
+        <button class="gn-btn-sec gn-btn-sm" @click="refresh">
           <RefreshCw class="h-3.5 w-3.5" />Refresh
         </button>
       </template>
@@ -103,11 +103,14 @@ onMounted(load);
         :class="tab === t.id
           ? 'border-brand-strong bg-brand-tint text-brand-active'
           : 'border-subtle bg-card text-secondary hover:text-primary'"
-        @click="tab = t.id"
+        @click="setTab(t.id)"
       >
         <component :is="t.icon" class="h-3.5 w-3.5" />
         {{ t.label }}
-        <span class="rounded-sm bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted">{{ counts[t.id] }}</span>
+        <span
+          v-if="counts[t.id] != null"
+          class="rounded-sm bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted"
+        >{{ counts[t.id] }}</span>
       </button>
     </div>
 
@@ -115,14 +118,14 @@ onMounted(load);
 
     <div v-if="loading" class="text-sm text-muted">Loading…</div>
     <div
-      v-else-if="!visible.length"
+      v-else-if="!items.length"
       class="rounded-lg border border-dashed border-strong p-10 text-center text-sm text-muted"
     >
       No {{ tab === 'all' ? '' : tab }} messages yet.
     </div>
     <div v-else class="space-y-3">
       <div
-        v-for="m in visible"
+        v-for="m in items"
         :key="m.id"
         class="flex items-start gap-3 rounded-lg border border-subtle bg-card p-4 shadow-xs"
       >
@@ -146,7 +149,7 @@ onMounted(load);
                 class="rounded-sm bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted"
               >SIM {{ m.sim_slot }}</span>
             </div>
-            <span class="shrink-0 font-mono text-[11px] text-muted">{{ fmt(m.received_at) }}</span>
+            <span class="shrink-0 font-mono text-[11px] text-muted">{{ fmtTime(m.received_at) }}</span>
           </div>
 
           <!-- SMS / MMS text -->
@@ -178,6 +181,7 @@ onMounted(load);
           </div>
         </div>
       </div>
+      <LoadMore v-if="hasMore" :loading="loadingMore" @more="loadMore" />
     </div>
   </div>
 </template>

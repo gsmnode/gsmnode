@@ -1,8 +1,14 @@
 <script setup>
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, watch, onMounted } from "vue";
 import { Send, Lock } from "@lucide/vue";
 import { api } from "../api";
-import { encryptString, encryptList, encryptionEnabled } from "../crypto";
+import {
+  encryptString,
+  encryptList,
+  encryptionEnabled,
+  cryptoAvailable,
+  CRYPTO_UNAVAILABLE,
+} from "../crypto";
 import PageHeader from "../components/PageHeader.vue";
 
 const devices = ref([]);
@@ -28,6 +34,9 @@ const deviceSims = computed(() => {
   const d = devices.value.find((x) => x.device_id === deviceId.value);
   return d?.sims || [];
 });
+
+// A slot belongs to the phone it was picked for.
+watch(deviceId, () => (simSlot.value = ""));
 
 function simOptionLabel(sim) {
   const name = sim.carrier || sim.display_name || "SIM";
@@ -59,9 +68,32 @@ function fileToBase64(file) {
   });
 }
 
+// What the API Server accepts: 20 attachments of 5 MB, in a request of 32 MB —
+// which base64 fills with 23 MB of files.
+const MB = 1024 * 1024;
+const MAX_FILES = 20;
+const MAX_FILE_SIZE = 5 * MB;
+const MAX_TOTAL_SIZE = 23 * MB;
+
+// Why a file can't be added to the ones already attached, or "" if it can.
+function refusal(f) {
+  const total = attachments.value.reduce((sum, a) => sum + a._size, 0);
+  if (attachments.value.length >= MAX_FILES) return `at most ${MAX_FILES} attachments`;
+  if (f.size > MAX_FILE_SIZE) return `larger than ${MAX_FILE_SIZE / MB} MB`;
+  if (total + f.size > MAX_TOTAL_SIZE) return `attachments may total ${MAX_TOTAL_SIZE / MB} MB`;
+  return "";
+}
+
 async function onFiles(e) {
   const files = Array.from(e.target.files || []);
+  const refused = [];
+  error.value = "";
   for (const f of files) {
+    const why = refusal(f);
+    if (why) {
+      refused.push(`${f.name} (${why})`);
+      continue;
+    }
     attachments.value.push({
       filename: f.name,
       content_type: f.type || "application/octet-stream",
@@ -69,6 +101,7 @@ async function onFiles(e) {
       _size: f.size,
     });
   }
+  if (refused.length) error.value = "Not attached: " + refused.join(", ") + ".";
   e.target.value = "";
 }
 
@@ -274,6 +307,7 @@ const tabs = [
           End-to-end encrypt recipients + text
           <span v-if="!canEncrypt" class="text-xs">(set a passphrase in Settings)</span>
         </label>
+        <p v-if="canEncrypt && !cryptoAvailable" class="text-xs text-warning">{{ CRYPTO_UNAVAILABLE }}</p>
 
         <p v-if="error" class="rounded-md bg-danger-tint px-3 py-2 text-sm text-danger">{{ error }}</p>
         <p v-if="result" class="rounded-md bg-success-tint px-3 py-2 text-sm text-success">

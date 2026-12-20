@@ -33,6 +33,25 @@ export class ApiError extends Error {
   }
 }
 
+// Called when the server rejects the current session's token. The router sets
+// it: this module knows nothing about sessions or pages.
+let unauthorized = () => {};
+export function onUnauthorized(fn) {
+  unauthorized = fn;
+}
+
+// messageFrom digs a human-readable message out of the error shapes in play:
+// this server's {error}, and PocketBase's {message, data:{field:{message}}}
+// which the user and organization endpoints relay on a validation failure.
+function messageFrom(data) {
+  if (!data || typeof data !== "object") return "";
+  if (data.error) return data.error;
+  const fieldErrors = Object.entries(data.data || {}).map(
+    ([field, e]) => `${field}: ${e?.message || e}`
+  );
+  return fieldErrors.join("; ") || data.message;
+}
+
 async function request(method, path, body) {
   const headers = {};
   const token = getToken();
@@ -54,7 +73,10 @@ async function request(method, path, body) {
   }
 
   if (!res.ok) {
-    const msg = (data && data.error) || res.statusText || "Request failed";
+    // Only while that token is still in use: a late answer to a request from a
+    // previous session says nothing about this one.
+    if (res.status === 401 && token && token === getToken()) unauthorized();
+    const msg = messageFrom(data) || res.statusText || "Request failed";
     throw new ApiError(res.status, msg);
   }
   return data;

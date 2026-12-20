@@ -3,12 +3,12 @@ import { ref, onMounted } from "vue";
 import { RefreshCw, PhoneOutgoing, Binary, Image } from "@lucide/vue";
 import { api } from "../api";
 import { tryDecrypt } from "../crypto";
+import { usePagedList } from "../paging";
+import { fmtTime } from "../time";
 import PageHeader from "../components/PageHeader.vue";
+import LoadMore from "../components/LoadMore.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 
-const messages = ref([]);
-const loading = ref(true);
-const error = ref("");
 const statusFilter = ref("");
 
 const statuses = ["", "Pending", "Processed", "Sent", "Delivered", "Failed"];
@@ -19,32 +19,23 @@ const typeMeta = {
   call: { label: "Voice call", icon: PhoneOutgoing },
 };
 
-async function load() {
-  loading.value = true;
-  error.value = "";
-  try {
-    const q = statusFilter.value ? "?status=" + encodeURIComponent(statusFilter.value) : "";
-    const res = await api.get("/messages" + q);
-    const raw = res.items || [];
-    messages.value = await Promise.all(
-      raw.map(async (m) => ({
-        ...m,
-        phone_numbers: m.encrypted
-          ? await Promise.all((m.phone_numbers || []).map((p) => tryDecrypt(p)))
-          : m.phone_numbers,
-        text_message: m.encrypted ? await tryDecrypt(m.text_message) : m.text_message,
-      }))
-    );
-  } catch (e) {
-    error.value = e.message;
-  } finally {
-    loading.value = false;
-  }
+async function fetchPage(query) {
+  const status = statusFilter.value ? "&status=" + encodeURIComponent(statusFilter.value) : "";
+  const res = await api.get("/messages?" + query + status);
+  const items = await Promise.all(
+    (res.items || []).map(async (m) => ({
+      ...m,
+      phone_numbers: m.encrypted
+        ? await Promise.all((m.phone_numbers || []).map((p) => tryDecrypt(p)))
+        : m.phone_numbers,
+      text_message: m.encrypted ? await tryDecrypt(m.text_message) : m.text_message,
+    }))
+  );
+  return { items, total: res.total };
 }
 
-function fmt(ts) {
-  return ts ? new Date(ts).toLocaleString() : "—";
-}
+const { items: messages, loading, loadingMore, error, hasMore, load, restart, loadMore } =
+  usePagedList(fetchPage);
 
 onMounted(load);
 </script>
@@ -54,10 +45,10 @@ onMounted(load);
     <PageHeader title="Messages" subtitle="Outbound message history">
       <template #actions>
         <div class="flex items-center gap-2">
-          <select v-model="statusFilter" class="gn-input !h-8 !w-auto !text-xs" @change="load">
+          <select v-model="statusFilter" class="gn-input !h-8 !w-auto !text-xs" @change="restart()">
             <option v-for="s in statuses" :key="s" :value="s">{{ s || "All statuses" }}</option>
           </select>
-          <button class="gn-btn-sec gn-btn-sm" @click="load">
+          <button class="gn-btn-sec gn-btn-sm" @click="load()">
             <RefreshCw class="h-3.5 w-3.5" />Refresh
           </button>
         </div>
@@ -82,7 +73,8 @@ onMounted(load);
           </tr>
           <tr v-else-if="!messages.length">
             <td colspan="4" class="border-t border-subtle px-5 py-10 text-center text-sm text-muted">
-              No messages yet. Send your first with a POST to <span class="rounded-xs bg-sunken px-1.5 py-0.5 font-mono text-xs text-secondary">/api/messages</span>.
+              <template v-if="statusFilter">No {{ statusFilter.toLowerCase() }} messages.</template>
+              <template v-else>No messages yet. Send your first with a POST to <span class="rounded-xs bg-sunken px-1.5 py-0.5 font-mono text-xs text-secondary">/api/messages</span>.</template>
             </td>
           </tr>
           <tr v-for="m in messages" :key="m.id" class="align-top transition-colors hover:bg-sunken">
@@ -102,10 +94,11 @@ onMounted(load);
               <div v-if="m.error" class="mt-0.5 text-xs text-danger">{{ m.error }}</div>
             </td>
             <td class="border-t border-subtle px-5 py-3"><StatusBadge :status="m.status" /></td>
-            <td class="border-t border-subtle px-5 py-3 font-mono text-xs text-secondary">{{ fmt(m.created_at) }}</td>
+            <td class="border-t border-subtle px-5 py-3 font-mono text-xs text-secondary">{{ fmtTime(m.created_at) }}</td>
           </tr>
         </tbody>
       </table>
     </div>
+    <LoadMore v-if="hasMore && !loading" :loading="loadingMore" @more="loadMore" />
   </div>
 </template>

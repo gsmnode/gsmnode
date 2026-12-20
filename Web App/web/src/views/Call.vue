@@ -1,8 +1,11 @@
 <script setup>
-import { ref, computed, onMounted } from "vue";
+import { ref, onMounted } from "vue";
 import { Phone, PhoneIncoming, PhoneOutgoing, PhoneMissed, RefreshCw } from "@lucide/vue";
 import { api } from "../api";
+import { usePagedList } from "../paging";
+import { fmtTime } from "../time";
 import PageHeader from "../components/PageHeader.vue";
+import LoadMore from "../components/LoadMore.vue";
 
 const devices = ref([]);
 const phone = ref("");
@@ -12,16 +15,25 @@ const result = ref(null);
 const error = ref("");
 
 // Call log (incoming + outgoing), reported by devices.
-const calls = ref([]);
-const logLoading = ref(true);
-const logError = ref("");
 const filter = ref("all"); // all | incoming | outgoing
-
-const visibleCalls = computed(() =>
-  filter.value === "all"
-    ? calls.value
-    : calls.value.filter((c) => c.direction === filter.value)
+const {
+  items: calls,
+  loading: logLoading,
+  loadingMore,
+  error: logError,
+  hasMore,
+  load: loadLog,
+  restart,
+  loadMore,
+} = usePagedList((query) =>
+  api.get("/calls?" + query + (filter.value === "all" ? "" : "&direction=" + filter.value))
 );
+
+function setFilter(f) {
+  if (filter.value === f) return;
+  filter.value = f;
+  restart();
+}
 
 onMounted(async () => {
   try {
@@ -32,19 +44,6 @@ onMounted(async () => {
   }
   loadLog();
 });
-
-async function loadLog() {
-  logLoading.value = true;
-  logError.value = "";
-  try {
-    const res = await api.get("/calls");
-    calls.value = res.items || [];
-  } catch (e) {
-    logError.value = e.message;
-  } finally {
-    logLoading.value = false;
-  }
-}
 
 async function makeCall() {
   error.value = "";
@@ -65,10 +64,6 @@ async function makeCall() {
   } finally {
     calling.value = false;
   }
-}
-
-function fmt(ts) {
-  return ts ? new Date(ts).toLocaleString() : "—";
 }
 
 function callIcon(c) {
@@ -137,10 +132,10 @@ function duration(secs) {
             type="button"
             class="rounded-[5px] px-3 py-1 text-sm font-medium capitalize transition-colors"
             :class="filter === f ? 'bg-card text-primary shadow-xs' : 'text-muted hover:text-primary'"
-            @click="filter = f"
+            @click="setFilter(f)"
           >{{ f }}</button>
         </div>
-        <button class="gn-btn-sec gn-btn-sm" @click="loadLog">
+        <button class="gn-btn-sec gn-btn-sm" @click="loadLog()">
           <RefreshCw class="h-3.5 w-3.5" />Refresh
         </button>
       </div>
@@ -149,14 +144,14 @@ function duration(secs) {
 
       <div v-if="logLoading" class="text-sm text-muted">Loading…</div>
       <div
-        v-else-if="!visibleCalls.length"
+        v-else-if="!calls.length"
         class="rounded-lg border border-dashed border-strong p-10 text-center text-sm text-muted"
       >
         No calls logged yet.
       </div>
       <div v-else class="space-y-2">
         <div
-          v-for="c in visibleCalls"
+          v-for="c in calls"
           :key="c.id"
           class="flex items-center gap-3 rounded-lg border border-subtle bg-card p-3 shadow-xs"
         >
@@ -172,8 +167,9 @@ function duration(secs) {
             </div>
           </div>
           <span v-if="c.duration != null" class="shrink-0 font-mono text-xs text-muted">{{ duration(c.duration) }}</span>
-          <span class="shrink-0 font-mono text-[11px] text-muted">{{ fmt(c.started_at || c.created_at) }}</span>
+          <span class="shrink-0 font-mono text-[11px] text-muted">{{ fmtTime(c.started_at || c.created_at) }}</span>
         </div>
+        <LoadMore v-if="hasMore" :loading="loadingMore" @more="loadMore" />
       </div>
     </div>
   </div>

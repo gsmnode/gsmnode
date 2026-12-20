@@ -24,6 +24,29 @@ export const auth = {
     return res.user;
   },
 
+  // Switch to a newer token for the same session.
+  setToken(token) {
+    state.token = token;
+    setToken(token);
+  },
+
+  // Trade the stored token for a fresh one, so a session in regular use doesn't
+  // run out. Best effort: a token the server rejects is handled like any other
+  // 401, and if the server can't be reached the current one still stands.
+  async renew() {
+    const sent = getToken();
+    if (!sent) return;
+    try {
+      const res = await api.post("/auth/refresh");
+      if (getToken() !== sent) return; // signed out, or in again, meanwhile
+      this.setToken(res.access_token);
+      state.user = res.user;
+      localStorage.setItem(USER_KEY, JSON.stringify(res.user));
+    } catch {
+      /* keep the session we have */
+    }
+  },
+
   // Merge fresh fields into the cached user (e.g. after editing the profile in
   // Settings) so the header and anything else reading auth.state.user updates
   // without a re-login.

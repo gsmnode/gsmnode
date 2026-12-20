@@ -40,11 +40,7 @@ func main() {
 	}
 
 	// Reverse proxy: /api/* -> API Server (path preserved).
-	proxy := httputil.NewSingleHostReverseProxy(apiURL)
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
-		log.Printf("proxy error for %s: %v", r.URL.Path, e)
-		http.Error(w, `{"error":"api server unavailable"}`, http.StatusBadGateway)
-	}
+	proxy := newAPIProxy(apiURL)
 
 	// Embedded SPA file server.
 	sub, err := fs.Sub(distFS, "dist")
@@ -85,6 +81,23 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
+}
+
+// newAPIProxy forwards requests to the API Server at apiURL, path preserved.
+func newAPIProxy(apiURL *url.URL) *httputil.ReverseProxy {
+	proxy := httputil.NewSingleHostReverseProxy(apiURL)
+	// The default director keeps the browser's Host, i.e. the Web App's own
+	// name, which an API Server behind a name-routed proxy would not answer to.
+	director := proxy.Director
+	proxy.Director = func(r *http.Request) {
+		director(r)
+		r.Host = apiURL.Host
+	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
+		log.Printf("proxy error for %s: %v", r.URL.Path, e)
+		http.Error(w, `{"error":"api server unavailable"}`, http.StatusBadGateway)
+	}
+	return proxy
 }
 
 func logRequests(next http.Handler) http.Handler {

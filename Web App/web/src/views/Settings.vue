@@ -9,7 +9,7 @@ import PageHeader from "../components/PageHeader.vue";
 import UsersManager from "../components/UsersManager.vue";
 import OrgManager from "../components/OrgManager.vue";
 import IntegrationsSection from "../components/IntegrationsSection.vue";
-import { getPassphrase, setPassphrase } from "../crypto";
+import { getPassphrase, setPassphrase, cryptoAvailable, CRYPTO_UNAVAILABLE } from "../crypto";
 
 const router = useRouter();
 
@@ -54,15 +54,18 @@ async function saveName() {
 
 // End-to-end encryption passphrase (stored only in this browser).
 const passphrase = ref(getPassphrase());
+const storedPassphrase = ref(getPassphrase()); // what is in force, not what is typed
 const passphraseSaved = ref(false);
 function savePassphrase() {
   setPassphrase(passphrase.value.trim());
+  storedPassphrase.value = getPassphrase();
   passphraseSaved.value = true;
   setTimeout(() => (passphraseSaved.value = false), 1500);
 }
 function clearPassphrase() {
   passphrase.value = "";
   setPassphrase("");
+  storedPassphrase.value = "";
   passphraseSaved.value = true;
   setTimeout(() => (passphraseSaved.value = false), 1500);
 }
@@ -91,10 +94,12 @@ async function savePassword() {
   }
   passwordSaving.value = true;
   try {
-    await api.post("/auth/change-password", {
+    const res = await api.post("/auth/change-password", {
       oldPassword: oldPassword.value,
       newPassword: newPassword.value,
     });
+    // The change revoked the token we were using; carry on with the new one.
+    if (res.access_token) auth.setToken(res.access_token);
     oldPassword.value = "";
     newPassword.value = "";
     confirmPassword.value = "";
@@ -224,12 +229,13 @@ const subtitle = computed(() =>
         <button class="gn-btn-pri" :disabled="!passphrase.trim()" @click="savePassphrase">
           {{ passphraseSaved ? "Saved" : "Save" }}
         </button>
-        <button v-if="getPassphrase()" class="gn-btn-sec" @click="clearPassphrase">Clear</button>
+        <button v-if="storedPassphrase" class="gn-btn-sec" @click="clearPassphrase">Clear</button>
         <span
           class="rounded-sm px-2 py-0.5 font-mono text-xs"
-          :class="passphrase.trim() ? 'bg-success-tint text-success' : 'bg-sunken text-muted'"
-        >{{ passphrase.trim() ? "Encryption on" : "Off" }}</span>
+          :class="storedPassphrase ? 'bg-success-tint text-success' : 'bg-sunken text-muted'"
+        >{{ storedPassphrase ? "Encryption on" : "Off" }}</span>
       </div>
+      <p v-if="!cryptoAvailable" class="mt-1.5 text-sm text-warning">{{ CRYPTO_UNAVAILABLE }}</p>
     </section>
 
     <!-- Change password -->

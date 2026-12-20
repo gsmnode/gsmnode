@@ -35,6 +35,12 @@ export function encryptionEnabled() {
   return getPassphrase().length > 0;
 }
 
+// Browsers offer WebCrypto only on a secure origin, so plain http:// to anything
+// but localhost can neither encrypt nor decrypt, whatever the passphrase.
+export const cryptoAvailable = !!globalThis.crypto?.subtle;
+export const CRYPTO_UNAVAILABLE =
+  "Encryption needs a secure connection: open the Web App over HTTPS or on localhost.";
+
 // True when a value looks like something this module produced.
 export function isEncrypted(value) {
   return typeof value === "string" && value.startsWith(PREFIX);
@@ -54,6 +60,7 @@ function b64decode(str) {
 }
 
 async function deriveKey(pass, salt) {
+  if (!cryptoAvailable) throw new Error(CRYPTO_UNAVAILABLE);
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     "raw",
@@ -117,6 +124,7 @@ export async function encryptList(list) {
 // passphrase can't open it, so a viewer never shows a raw ciphertext blob.
 export async function tryDecrypt(value) {
   if (!isEncrypted(value)) return value;
+  if (!cryptoAvailable) return "🔒 encrypted (needs HTTPS or localhost to open)";
   try {
     return await decryptString(value);
   } catch {

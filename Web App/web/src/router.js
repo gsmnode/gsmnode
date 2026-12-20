@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { auth } from "./store/auth";
+import { onUnauthorized } from "./api";
 
 import Login from "./views/Login.vue";
 import Layout from "./views/Layout.vue";
@@ -42,6 +43,15 @@ router.beforeEach((to) => {
   }
   if (to.name === "login" && auth.isAuthenticated()) {
     return { path: "/" };
+  }
+});
+
+// The session ended under us (expired, or the password was changed elsewhere).
+onUnauthorized(() => {
+  auth.logout();
+  const from = router.currentRoute.value;
+  if (from.name !== "login") {
+    router.push({ name: "login", query: { redirect: from.fullPath } });
   }
 });
 

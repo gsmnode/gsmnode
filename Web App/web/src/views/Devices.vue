@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { RefreshCw } from "@lucide/vue";
 import { api } from "../api";
+import { fmtTime } from "../time";
 import PageHeader from "../components/PageHeader.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 
@@ -9,18 +10,24 @@ const devices = ref([]);
 const loading = ref(true);
 const error = ref("");
 
+// Only the latest load may write its result: an older one answering late would
+// bring back a device that has just been removed.
+let run = 0;
+
 // `quiet` refreshes without flashing the loading row — used by the poller so a
 // background refresh doesn't make the table blink every 10s.
 async function load({ quiet = false } = {}) {
+  const mine = ++run;
   if (!quiet) loading.value = true;
   error.value = "";
   try {
     const res = await api.get("/devices");
+    if (mine !== run) return;
     devices.value = res.items || [];
   } catch (e) {
-    error.value = e.message;
+    if (mine === run) error.value = e.message;
   } finally {
-    loading.value = false;
+    if (mine === run) loading.value = false;
   }
 }
 
@@ -29,14 +36,10 @@ async function remove(d) {
   try {
     await api.del("/devices/" + d.id);
     devices.value = devices.value.filter((x) => x.id !== d.id);
+    load({ quiet: true });
   } catch (e) {
     alert("Could not remove device: " + e.message);
   }
-}
-
-function fmt(ts) {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleString();
 }
 
 function simLabel(sim) {
@@ -108,7 +111,7 @@ onUnmounted(() => clearInterval(timer));
               <span v-else class="text-xs text-muted">—</span>
             </td>
             <td class="border-t border-subtle px-5 py-3"><StatusBadge :status="d.status" /></td>
-            <td class="border-t border-subtle px-5 py-3 font-mono text-xs text-secondary">{{ fmt(d.last_seen_at) }}</td>
+            <td class="border-t border-subtle px-5 py-3 font-mono text-xs text-secondary">{{ fmtTime(d.last_seen_at) }}</td>
             <td class="border-t border-subtle px-5 py-3 text-right">
               <button class="text-sm font-medium text-danger hover:underline" @click="remove(d)">Remove</button>
             </td>
