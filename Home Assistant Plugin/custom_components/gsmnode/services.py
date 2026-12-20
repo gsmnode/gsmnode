@@ -50,6 +50,9 @@ from .const import (
 # Anything larger has no business going out as an MMS; carriers cap well below
 # this and the payload is base64 in a JSON body all the way to the phone.
 MAX_ATTACHMENT_BYTES = 1024 * 1024
+# The API Server's own limit on parts. At the size above, this many also stay
+# inside the 32 MB it accepts for a whole request, base64 included.
+MAX_ATTACHMENTS = 20
 
 SIM_SLOT = vol.All(vol.Coerce(int), vol.Range(min=MIN_SIM_SLOT, max=MAX_SIM_SLOT))
 
@@ -255,6 +258,12 @@ async def _async_attachments(
     """
     if not paths:
         return None
+    if len(paths) > MAX_ATTACHMENTS:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="too_many_attachments",
+            translation_placeholders={"limit": str(MAX_ATTACHMENTS)},
+        )
 
     for path in paths:
         if not hass.config.is_allowed_path(path):

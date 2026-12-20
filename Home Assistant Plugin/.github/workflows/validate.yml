@@ -38,6 +38,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      # sims.py and the signature scheme are deliberately free of Home
-      # Assistant imports, so this needs nothing installed.
+      # The tests either need no Home Assistant or bring stand-ins for it
+      # (tests/ha_stubs.py), so there is nothing to install.
       - run: python -m unittest discover tests

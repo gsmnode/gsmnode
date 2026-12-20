@@ -37,7 +37,7 @@ send:
         text:
     attachments:
       name: Attachments
-      description: Files to send with an MMS, by path. Each must be under an allowlist_external_dirs directory, and at most 1 MB.
+      description: Files to send with an MMS, by path. Each must be under an allowlist_external_dirs directory, and at most 1 MB; 20 files at most.
       example: '["/config/www/snapshot.jpg"]'
       selector:
         text:

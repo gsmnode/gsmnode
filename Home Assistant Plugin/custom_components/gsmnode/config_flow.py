@@ -51,6 +51,7 @@ from .const import (
     WEBHOOK_EVENT_LABELS,
     bus_event,
 )
+from .events import async_remove_events
 from .panel import async_resolve_panel_url
 from .services import resolve_device_id
 from .sims import sim_options
@@ -189,7 +190,7 @@ class GsmNodeConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(f"{api_base}::{user_input[CONF_EMAIL]}")
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=f"{user_input[CONF_EMAIL]} ({api_base})",
+                    title=_entry_title(user_input[CONF_EMAIL], api_base),
                     data={
                         **user_input,
                         CONF_API_BASE: api_base,
@@ -221,10 +222,32 @@ class GsmNodeConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 api_base = user_input[CONF_API_BASE].rstrip("/")
-                await self.async_set_unique_id(f"{api_base}::{user_input[CONF_EMAIL]}")
-                self._abort_if_unique_id_mismatch(reason="account_mismatch")
-                return self.async_update_reload_and_abort(
-                    entry, data_updates={**user_input, CONF_API_BASE: api_base}
+                # The address and the email make up the unique id, so it moves
+                # with them; what it may not do is land on another entry's.
+                unique_id = f"{api_base}::{user_input[CONF_EMAIL]}"
+                taken = self.hass.config_entries.async_entry_for_domain_unique_id(
+                    DOMAIN, unique_id
+                )
+                if taken and taken.entry_id != entry.entry_id:
+                    return self.async_abort(reason="already_configured")
+
+                # Unsubscribe from the account being left while its login is
+                # still known, or it would go on posting here beside the new one.
+                if unique_id != entry.unique_id and entry.options.get(CONF_EVENTS):
+                    await async_remove_events(self.hass, entry)
+
+                # A cleared optional field is absent from the input rather than
+                # empty, so the default phone must not be carried over.
+                kept = {k: v for k, v in entry.data.items() if k != CONF_DEVICE_ID}
+                title = entry.title
+                if title == _entry_title(entry.data[CONF_EMAIL], entry.data[CONF_API_BASE]):
+                    title = _entry_title(user_input[CONF_EMAIL], api_base)
+                return self._async_save_and_abort(
+                    entry,
+                    "reconfigure_successful",
+                    unique_id=unique_id,
+                    title=title,
+                    data={**kept, **user_input, CONF_API_BASE: api_base},
                 )
 
         # Everything but the password is pre-filled; the password is asked for
@@ -256,7 +279,9 @@ class GsmNodeConfigFlow(ConfigFlow, domain=DOMAIN):
             if error := await self._async_validate(data):
                 errors["base"] = error
             else:
-                return self.async_update_reload_and_abort(entry, data_updates=user_input)
+                return self._async_save_and_abort(
+                    entry, "reauth_successful", data=data
+                )
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -264,6 +289,22 @@ class GsmNodeConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={CONF_EMAIL: entry.data[CONF_EMAIL]},
             errors=errors,
         )
+
+    @callback
+    def _async_save_and_abort(
+        self, entry: ConfigEntry, reason: str, **changes: Any
+    ) -> ConfigFlowResult:
+        """Store the changes, see that the entry reloads, and end the flow.
+
+        A loaded entry reloads itself through its update listener, but that only
+        hears about a change. Anything else — an entry that failed to load, or
+        one saved as it was — is reloaded from here. Home Assistant's
+        async_update_reload_and_abort is not meant for entries with a listener.
+        """
+        changed = self.hass.config_entries.async_update_entry(entry, **changes)
+        if not (changed and entry.update_listeners):
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason=reason)
 
 
 class GsmNodeOptionsFlow(OptionsFlow):
@@ -436,7 +477,12 @@ class NotificationTargetSubentryFlow(ConfigSubentryFlow):
         """
         options = self._sim_options()
         if not options:
-            return SIM_FALLBACK_SCHEMA, {"sims": "no SIMs reported yet"}
+            schema = SIM_FALLBACK_SCHEMA
+            if current is not None:
+                schema = self.add_suggested_values_to_schema(
+                    schema, {CONF_SIM_NUMBER: current}
+                )
+            return schema, {"sims": "no SIMs reported yet"}
 
         schema = vol.Schema(
             {
@@ -470,6 +516,11 @@ class NotificationTargetSubentryFlow(ConfigSubentryFlow):
         if coordinator is None or coordinator.data is None:
             return []
         return [d for d in coordinator.data.devices if isinstance(d, dict)]
+
+
+def _entry_title(email: str, api_base: str) -> str:
+    """The name an entry gets until somebody renames it."""
+    return f"{email} ({api_base})"
 
 
 def _clean_target(user_input: dict[str, Any]) -> dict[str, Any]:

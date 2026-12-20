@@ -10,6 +10,8 @@ CONF_WEBHOOK_ID = "webhook_id"
 # Shared with the gateway at registration; every delivery is HMAC-signed with
 # it, so a forged POST to the webhook URL is rejected rather than believed.
 CONF_WEBHOOK_SECRET = "webhook_secret"
+# Set once the gateway has been handed that secret — see async_setup_events.
+CONF_WEBHOOK_SIGNED = "webhook_signed"
 
 DEFAULT_API_BASE = "http://localhost:8080"
 DEFAULT_NAME = "gsmnode"

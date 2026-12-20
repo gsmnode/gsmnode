@@ -37,6 +37,7 @@ from .const import (
     CONF_EVENTS,
     CONF_WEBHOOK_ID,
     CONF_WEBHOOK_SECRET,
+    CONF_WEBHOOK_SIGNED,
     DOMAIN,
     HEADER_SIGNATURE,
     HEADER_TIMESTAMP,
@@ -89,9 +90,25 @@ async def async_setup_events(
     )
     entry.async_on_unload(partial(webhook.async_unregister, hass, webhook_id))
 
-    await _async_try_reconcile(
-        client, webhook_id, url, events, entry.data.get(CONF_WEBHOOK_SECRET)
-    )
+    # A subscription made before deliveries were signed looks right in every way
+    # the gateway reports, but it has no secret behind it and everything it sends
+    # would be refused. So until a reconcile has gone through with the secret,
+    # none is trusted and all of them are made anew.
+    signed = bool(entry.data.get(CONF_WEBHOOK_SIGNED))
+    if (
+        await _async_try_reconcile(
+            client,
+            webhook_id,
+            url,
+            events,
+            entry.data.get(CONF_WEBHOOK_SECRET),
+            replace=not signed,
+        )
+        and not signed
+    ):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_WEBHOOK_SIGNED: True}
+        )
 
 
 async def async_remove_events(
@@ -119,17 +136,20 @@ async def _async_try_reconcile(
     url: str | None,
     events: list[str],
     secret: str | None = None,
-) -> None:
-    """Reconcile, downgrading any failure to a warning.
+    replace: bool = False,
+) -> bool:
+    """Reconcile, downgrading any failure to a warning. True if it went through.
 
     A gateway that cannot be reached must not fail the entry: the sensors exist
     precisely to report that state, and the subscription is retried on the next
     reload anyway.
     """
     try:
-        await _async_reconcile(client, webhook_id, url, events, secret)
+        await _async_reconcile(client, webhook_id, url, events, secret, replace)
     except GsmNodeError as err:
         _LOGGER.warning("gsmnode: could not update webhooks on the gateway: %s", err)
+        return False
+    return True
 
 
 def _is_local(hass: HomeAssistant, entry: GsmNodeConfigEntry, url: str) -> bool:
@@ -180,12 +200,14 @@ async def _async_reconcile(
     url: str | None,
     events: list[str],
     secret: str | None = None,
+    replace: bool = False,
 ) -> None:
     """Make the gateway's subscriptions match `events`, and nothing else.
 
     Only subscriptions pointing at this Home Assistant's webhook are touched —
     the id is in the URL — so webhooks the user registered by hand, or ones
     belonging to another Home Assistant on the same account, are left alone.
+    `replace` re-creates ours even where they already match.
     """
     ours = [
         hook
@@ -198,7 +220,7 @@ async def _async_reconcile(
         event, hook_id = hook.get("event"), hook.get("id")
         if not hook_id:
             continue
-        if event in wanted and hook.get("url") == url:
+        if not replace and event in wanted and hook.get("url") == url:
             wanted.discard(event)  # already right, leave it
             continue
         await client.async_delete_webhook(hook_id)

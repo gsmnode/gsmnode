@@ -150,7 +150,8 @@ data:
 ```
 
 Attachments are read off disk, so each path has to be under an
-`allowlist_external_dirs` directory, and each file at most 1 MB.
+`allowlist_external_dirs` directory. A message takes up to 20 files of at most
+1 MB each.
 
 `sim_number` here is a **slot index**, not a picker. Action fields come from a
 static `services.yaml` that Home Assistant reads once for every install, so it
@@ -376,7 +377,8 @@ the same fields as arguments.
   **call** needs an API Server and Phone Agent from this repo at or after the
   same commit — older ones accept the field and ignore it.
 - MMS attachments are read in an executor, checked against
-  `allowlist_external_dirs`, capped at 1 MB each, and base64'd into the request.
+  `allowlist_external_dirs`, capped at 1 MB each and 20 in all, and base64'd
+  into the request.
 - The SIM list is built from `GET /api/devices`, which the coordinator already
   polls. The logic lives in `sims.py`, kept free of Home Assistant imports so
   `tests/test_sims.py` can exercise it with plain Python:

@@ -42,7 +42,6 @@
     },
     "abort": {
       "already_configured": "This gateway is already configured.",
-      "account_mismatch": "Those settings point at a different gateway account. Add it as a new integration instead.",
       "reconfigure_successful": "gsmnode was reconfigured.",
       "reauth_successful": "gsmnode was re-authenticated."
     }
@@ -245,6 +244,9 @@
     },
     "attachment_too_big": {
       "message": "{path} is larger than {limit} kB, too big to send as an MMS."
+    },
+    "too_many_attachments": {
+      "message": "An MMS can carry at most {limit} attachments."
     }
   },
   "config_subentries": {
