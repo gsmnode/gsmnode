@@ -10,8 +10,9 @@ Browser ─► nginx (:80) ──/api/*──► API Server (:8080) ─► Pocke
 ```
 
 The build context is the project root, so the Dockerfiles can reach both
-`API Server/` and `Web App/`. The image is not published anywhere — build it
-here, or build, tag and push it to your own registry for the prod files.
+`API Server/` and `Web App/`. The plain image is published on Docker Hub as
+`tajniak81/gsmnode-aio`; the SeaweedFS ones are not, so build those here, or
+build, tag and push them to your own registry for the prod files.
 
 ## Files
 

@@ -5,8 +5,8 @@ name: gsmnode-aio
 # Everything an operator needs to set lives in .env.
 #
 # The image is the plain all-in-one (Dockerfile) — the same one
-# docker-compose.prod.yml runs — and is NOT published anywhere, so AIO_IMAGE
-# must name one you built and pushed yourself.
+# docker-compose.prod.yml runs. AIO_IMAGE names it: tajniak81/gsmnode-aio on
+# Docker Hub, or one you built and pushed yourself.
 #
 #   1. cp .env.prod.s3.example .env   (then edit it — PB_S3_* especially)
 #   2. docker compose -f docker-compose.prod.s3.yml pull

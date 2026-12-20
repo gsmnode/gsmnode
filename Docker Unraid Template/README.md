@@ -5,11 +5,12 @@ single Unraid container. This is the Docker *container* template — for the
 notification-agent plugin that sends Unraid alerts as SMS, see
 [`../Unraid Plugin/`](../Unraid%20Plugin/).
 
-## Heads up: the image is not published
+## The image
 
-Unlike the three images behind [`../Docker/`](../Docker/), the all-in-one image
-is **not** on any registry. Build it from the project root and push it to a
-registry you control:
+The template uses the published image,
+[`tajniak81/gsmnode-aio:latest`](https://hub.docker.com/r/tajniak81/gsmnode-aio)
+on Docker Hub, so there is nothing to build. To run your own build instead, build
+it from the project root and push it to a registry you control:
 
 ```bash
 docker build -f Docker-AIO/Dockerfile -t <registry>/gsmnode-aio:latest .
@@ -23,7 +24,7 @@ Then set the template's **Repository** field to that tag.
 1. On Unraid, go to **Docker → Add Container**.
 2. In **Template**, paste the raw URL of `gsmnode-aio.xml`, or drop the file in
    `/boot/config/plugins/dockerMan/templates-user/` to have it appear in the list.
-3. Set **Repository** to your pushed image tag.
+3. Leave **Repository** as it is, unless you run your own build.
 4. Fill in **PocketBase Admin Email/Password** (required) and, to get a Web App
    login on first boot, the **Super-Admin Email/Password**.
 5. Apply.
