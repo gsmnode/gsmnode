@@ -34,6 +34,13 @@ class GsmNodeData:
             (d for d in self.devices if d.get("device_id") == device_id), None
         )
 
+    def device_id_of(self, record_id: str | None) -> str | None:
+        """Translate the gateway's database id of a phone to its device_id."""
+        return next(
+            (d.get("device_id") for d in self.devices if d.get("id") == record_id),
+            None,
+        )
+
 
 class GsmNodeCoordinator(DataUpdateCoordinator[GsmNodeData]):
     """Keeps the health flag and the device list fresh for the entities."""

@@ -82,5 +82,41 @@ class TestSigningUpgrade(unittest.TestCase):
         self.assertIsNone(set_up(FakeGateway([OURS], down=True)))
 
 
+class TestEventDeviceId(unittest.TestCase):
+    """The gateway's webhooks name a phone by database record id."""
+
+    def fire(self, record_id, devices):
+        coordinator = ha_stubs.load("coordinator")
+        entry = SimpleNamespace(
+            data={"webhook_id": "abc123"},
+            runtime_data=SimpleNamespace(
+                data=coordinator.GsmNodeData(devices=devices)
+            ),
+        )
+        hass = MagicMock()
+        hass.config_entries.async_entries.return_value = [entry]
+
+        async def read():
+            return b""
+
+        body = {"event": "sms:received", "device_id": record_id, "payload": {"message": "hi"}}
+        with patch.object(events, "json_loads", return_value=body):
+            asyncio.run(
+                events._handle_webhook(hass, "abc123", SimpleNamespace(read=read))
+            )
+        return hass.bus.async_fire.call_args.args[1]
+
+    def test_matches_the_entity(self):
+        data = self.fire("rec1", [{"id": "rec0", "device_id": "other"},
+                                  {"id": "rec1", "device_id": "pixel"}])
+        self.assertEqual(data["device_id"], "pixel")
+        self.assertEqual(data["device_record_id"], "rec1")
+        self.assertEqual(data["message"], "hi")
+
+    def test_phone_not_seen_yet_keeps_the_record_id(self):
+        data = self.fire("rec9", [])
+        self.assertEqual(data["device_id"], "rec9")
+
+
 if __name__ == "__main__":
     unittest.main()

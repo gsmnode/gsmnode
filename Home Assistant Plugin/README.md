@@ -285,7 +285,15 @@ To use one, build an automation (**Settings → Automations → Create**), choos
 the **Event** trigger, and give it the event type from the table — the options
 form prints the exact names your current selection produces. Every event also
 carries `device_id` and `created_at`, and the payload is flattened to the top
-level, so a template reads `trigger.event.data.phone_number` directly:
+level, so a template reads `trigger.event.data.phone_number` directly.
+`device_id` is the phone's own id, the one its entity shows and the actions take.
+
+> **Upgrading from 3.3.3 or earlier:** `device_id` in events used to be the
+> gateway's internal record id. That value has moved to `device_record_id`; if an
+> automation compares `device_id` with it, change the automation to either the
+> phone's own id or `device_record_id`.
+
+An automation on a received SMS:
 
 ```yaml
 # What the UI editor produces — you never have to write this by hand.

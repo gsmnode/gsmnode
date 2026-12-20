@@ -263,12 +263,18 @@ async def _handle_webhook(
         return Response(status=400)
 
     payload = body.get("payload")
+    # The gateway names the phone by its database id, which appears nowhere else
+    # in Home Assistant. The entities and actions go by the phone's own id, so
+    # that is what device_id holds here too. One registered since the last poll
+    # is not known yet; the actions accept the database id just as well.
+    record_id = body.get("device_id")
     data: dict[str, Any] = {
         "event": event,
-        "device_id": body.get("device_id"),
+        "device_id": entry.runtime_data.data.device_id_of(record_id) or record_id,
+        "device_record_id": record_id,
         "created_at": body.get("created_at"),
     }
-    # The payload is flattened alongside those three so a template can say
+    # The payload is flattened alongside those so a template can say
     # trigger.event.data.phone_number rather than digging a level down.
     if isinstance(payload, dict):
         data.update(payload)
