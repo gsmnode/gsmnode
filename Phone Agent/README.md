@@ -164,9 +164,13 @@ the first SMS. Change both, or neither.
   `Delivered` once all its parts have arrived, and `Failed` if any did not.
 - **Nothing is lost to an outage**: incoming SMS/MMS/calls are written to disk the
   moment they arrive, and everything owed to the server waits in an on-disk outbox
-  until it answers (at most 1000 entries, for 7 days). Delivery is *at least once*:
-  if an answer is lost on the way, the same inbox item can be posted twice. While
-  the gateway is stopped nothing is recorded.
+  until it answers (at most 1000 entries, for 7 days). When an answer is lost on
+  the way the report is repeated under the same `Idempotency-Key`, so the server
+  stores it once. While the gateway is stopped nothing is recorded.
+- **Nor is a message to send**: the server repeats what it has had no report about,
+  and the phone remembers what it has begun to send so that nothing goes out twice.
+  Both of these need an API Server from the same release or newer; with an older one
+  an item can still be stored twice, and a lost pull ends in `Failed`.
 
 ## App lock (face / fingerprint)
 

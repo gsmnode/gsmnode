@@ -3,15 +3,18 @@ import 'dart:io';
 
 import 'delivery.dart';
 import 'durable.dart';
+import 'handled_messages.dart';
 import 'outbox.dart';
 
 /// Everything the gateway keeps on disk: events the native side has recorded,
-/// requests still to be delivered, and delivery progress.
+/// requests still to be delivered, delivery progress, and which messages have
+/// been sent.
 class GatewayStore {
   final Directory _events;
   final Outbox outbox;
   final DeliveryTracker deliveries;
-  GatewayStore._(this._events, this.outbox, this.deliveries);
+  final HandledMessages handled;
+  GatewayStore._(this._events, this.outbox, this.deliveries, this.handled);
 
   /// [root] is the directory EventStore.kt writes under.
   static Future<GatewayStore> open(Directory root,
@@ -20,8 +23,11 @@ class GatewayStore {
     await events.create(recursive: true);
     final outbox =
         await Outbox.open(Directory('${root.path}/outbox'), onProblem: onProblem);
-    final store = GatewayStore._(events, outbox,
-        await DeliveryTracker.open(File('${root.path}/deliveries.json')));
+    final store = GatewayStore._(
+        events,
+        outbox,
+        await DeliveryTracker.open(File('${root.path}/deliveries.json')),
+        await HandledMessages.open(File('${root.path}/handled.json')));
     // A crash may have left an event behind after its entry was stored.
     for (final id in outbox.sources) {
       await store.removeEvent(id);

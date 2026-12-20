@@ -153,10 +153,9 @@ class GatewayService extends ChangeNotifier {
   /// returning those ready to send now and re-parking the rest.
   ///
   /// The server already withholds scheduled messages until they come due; this
-  /// only catches one handed over early by an older server. A parked message has
-  /// already been marked Processed server-side, so if the app dies before it
-  /// comes due the expiry sweeper fails it — which beats sending at the wrong
-  /// time.
+  /// only catches one handed over early by an older server, which will not repeat
+  /// it: if the app dies before it comes due the expiry sweeper fails it — which
+  /// beats sending at the wrong time.
   List<GatewayMessage> _dueFrom(List<GatewayMessage> pulled) {
     final due = <GatewayMessage>[];
     for (final m in [..._deferred, ...pulled]) {
@@ -193,6 +192,8 @@ class GatewayService extends ChangeNotifier {
         // The server has already handed over the whole batch, so whatever goes
         // wrong with one message must not keep the rest from being sent.
         try {
+          // It also repeats those it has not heard about yet.
+          if (!await store.handled.begin(m.id)) continue;
           await _send(store, m);
         } catch (e) {
           _log0('${m.id} failed: $e', error: true);
@@ -335,7 +336,7 @@ class GatewayService extends ChangeNotifier {
     final request = switch (event['kind']) {
       'incoming' => await _onIncoming(id, IncomingSms.fromMap(event)),
       'status' => await _onStatus(store, SmsStatus.fromMap(event)),
-      'call' => _onIncomingCall(IncomingCall.fromMap(event)),
+      'call' => _onIncomingCall(id, IncomingCall.fromMap(event)),
       _ => null,
     };
     if (request == null) {
@@ -404,7 +405,7 @@ class GatewayService extends ChangeNotifier {
     final from = enc ? await crypto.encrypt(msg.from) : msg.from;
     final body = enc ? await crypto.encrypt(msg.body) : msg.body;
     return ApiClient.inboxPost(
-      'inbox $eventId',
+      eventId,
       from,
       body,
       type: msg.type,
@@ -418,11 +419,12 @@ class GatewayService extends ChangeNotifier {
     );
   }
 
-  OutboxRequest _onIncomingCall(IncomingCall call) {
+  OutboxRequest _onIncomingCall(String eventId, IncomingCall call) {
     final on = call.simSlot != null ? ' on SIM ${call.simSlot}' : '';
     _log0('${call.direction == "outgoing" ? "Outgoing" : "Incoming"} call '
         '${call.number}$on — ${call.status}');
     return ApiClient.callReport(
+      eventId,
       call.number,
       direction: call.direction,
       status: call.status,

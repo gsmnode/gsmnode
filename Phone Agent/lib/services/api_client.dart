@@ -114,7 +114,7 @@ class ApiClient {
   /// Pulls pending messages for this device (the server marks them Processed).
   Future<List<GatewayMessage>> pullMessages() async {
     final res = await _http.get(
-      _uri('/api/mobile/v1/messages'),
+      _uri('/api/mobile/v1/messages?redeliver=1'),
       headers: _headers(storage.deviceToken),
     ).timeout(_pullTimeout);
     final data = _decode(res) as Map<String, dynamic>;
@@ -129,6 +129,7 @@ class ApiClient {
     final req = http.Request(r.method, _uri(r.path))
       ..headers.addAll(_headers(storage.deviceToken))
       ..body = jsonEncode(r.body);
+    if (r.key != null) req.headers['Idempotency-Key'] = r.key!;
     final res = await _http
         .send(req)
         .then(http.Response.fromStream)
@@ -144,8 +145,10 @@ class ApiClient {
   /// An incoming SMS, data SMS, or MMS for the server's inbox. [type] is 'sms'
   /// (default), 'data', or 'mms'. [simSlot] is the 0-based slot the message
   /// arrived on. When [encrypted] is true, phone_number + message are already
-  /// ciphertext. [lane] only has to be unique: inbox posts need no order.
-  static OutboxRequest inboxPost(String lane, String phoneNumber, String message,
+  /// ciphertext. [eventId] is the native event this came from. Inbox posts need
+  /// no order, so each has a lane to itself.
+  static OutboxRequest inboxPost(
+          String eventId, String phoneNumber, String message,
           {String type = 'sms',
           DateTime? receivedAt,
           int? simSlot,
@@ -154,7 +157,7 @@ class ApiClient {
           int? dataPort,
           String? subject,
           List<Map<String, dynamic>>? attachments}) =>
-      OutboxRequest('POST', '/api/mobile/v1/inbox', lane, {
+      OutboxRequest('POST', '/api/mobile/v1/inbox', 'inbox $eventId', key: eventId, {
         'type': type,
         'phone_number': phoneNumber,
         'message': message,
@@ -168,14 +171,15 @@ class ApiClient {
         if (attachments != null) 'attachments': attachments,
       });
 
-  /// An incoming/outgoing call event for the server's call log.
-  static OutboxRequest callReport(String phoneNumber,
+  /// An incoming/outgoing call event for the server's call log. [eventId] is the
+  /// native event this came from.
+  static OutboxRequest callReport(String eventId, String phoneNumber,
           {required String direction,
           required String status,
           int? simSlot,
           int? duration,
           DateTime? startedAt}) =>
-      OutboxRequest('POST', '/api/mobile/v1/calls', 'calls', {
+      OutboxRequest('POST', '/api/mobile/v1/calls', 'calls', key: eventId, {
         'phone_number': phoneNumber,
         'direction': direction,
         'status': status,

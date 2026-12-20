@@ -55,6 +55,7 @@ class FakeServer {
   final reports = <String>[];
   final inbox = <Map<String, dynamic>>[];
   final calls = <Map<String, dynamic>>[];
+  final keys = <String?>[]; // Idempotency-Key of each inbox and call report
   http.Response? Function(http.Request)? intercept;
 
   Future<http.Response> handle(http.Request r) async {
@@ -75,6 +76,7 @@ class FakeServer {
       reports.add('${path.substring(9)} ${b['status']}'
           '${b['error'] != null ? ' ${b['error']}' : ''}');
     }
+    if (path == 'inbox' || path == 'calls') keys.add(r.headers['Idempotency-Key']);
     if (path == 'inbox') inbox.add(body());
     if (path == 'calls') calls.add(body());
     return json({});
@@ -243,6 +245,69 @@ void main() {
     await until(() => server.inbox.isNotEmpty);
     await settle();
     expect(server.inbox, hasLength(1));
+  });
+
+  test('a repeated report carries the key of the first', () async {
+    final tried = <String?>[];
+    server.intercept = (r) {
+      if (!r.url.path.endsWith('/inbox')) return null;
+      tried.add(r.headers['Idempotency-Key']);
+      throw const SocketException('answer lost');
+    };
+    final g = gateway()..start();
+    await settle();
+    sms.event(incoming('+48123', 'a'));
+    await until(() => tried.isNotEmpty);
+    g.stop();
+    await settle();
+    server.intercept = null;
+    sms.event(incoming('+48123', 'a'), announce: false);
+    gateway().start();
+    await until(() => server.inbox.length == 2);
+    expect(tried.first, isNotNull);
+    expect(server.keys.first, tried.first);
+    expect(server.keys.toSet(), hasLength(2), reason: 'one key per event');
+  });
+
+  test('a message handed over again is not sent again', () async {
+    server.pending = [message('1')];
+    final g = gateway()..start();
+    await until(() => sms.sent.isNotEmpty);
+    g.stop();
+    await settle();
+    server.pending = [message('1'), message('2')]; // the first in doubt
+    gateway().start();
+    await until(() => sms.sent.length == 2);
+    await settle();
+    expect(sms.sent, ['+1:hi', '+2:hi']);
+  });
+
+  test('a message whose send the app died in is not sent again', () async {
+    server.pending = [message('1')];
+    final started = Completer<void>();
+    sms.onSend = (_) {
+      started.complete();
+      return Completer<void>().future; // never comes back
+    };
+    final g = gateway()..start();
+    await started.future;
+    g.stop();
+    sms.onSend = null;
+    server.pending = [message('1'), message('2')];
+    gateway().start();
+    await until(() => sms.sent.isNotEmpty);
+    expect(sms.sent, ['+2:hi']);
+  });
+
+  test('the pull asks for messages it may have missed', () async {
+    final pulls = <Uri>[];
+    server.intercept = (r) {
+      if (r.url.path.endsWith('/messages')) pulls.add(r.url);
+      return null;
+    };
+    gateway().start();
+    await until(() => pulls.isNotEmpty);
+    expect(pulls.first.queryParameters['redeliver'], '1');
   });
 
   test('a stopped gateway forwards nothing', () async {

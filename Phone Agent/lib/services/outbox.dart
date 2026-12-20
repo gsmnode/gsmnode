@@ -13,14 +13,19 @@ class OutboxRequest {
   final String path;
   final String lane;
   final Map<String, dynamic> body;
-  const OutboxRequest(this.method, this.path, this.lane, this.body);
+
+  /// Names what the request is about, the same on every attempt, so the server
+  /// can tell a repeat. Null where repeating does no harm.
+  final String? key;
+  const OutboxRequest(this.method, this.path, this.lane, this.body, {this.key});
 }
 
 /// Requests waiting to be delivered, one file each, so that neither an outage
 /// nor a crash loses them. Files rather than preferences: an MMS can run to
 /// several megabytes.
 ///
-/// Delivery is at least once. A request whose answer got lost is repeated.
+/// Delivery is at least once. A request whose answer got lost is repeated, which
+/// the server recognises by its [OutboxRequest.key].
 class Outbox {
   Outbox._(this._dir, this._onProblem, this._now, this._maxEntries);
 
@@ -93,6 +98,7 @@ class Outbox {
           'account': account,
           'created': _now().millisecondsSinceEpoch,
           'body': r.body,
+          if (r.key != null) 'key': r.key,
         };
         await writeAtomically(file, jsonEncode(json));
         try {
@@ -214,6 +220,7 @@ class Outbox {
         j['path'] as String,
         j['lane'] as String,
         j['body'] as Map<String, dynamic>,
+        key: j['key'] as String?,
       );
 }
 
