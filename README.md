@@ -215,7 +215,7 @@ both carry a `docker-compose.yml` that builds from this working tree, and a
 
 | | Layout | Use when |
 |---|---|---|
-| [`Docker/`](Docker/) | Three containers — PocketBase, API Server, Web App | You want to scale, replace or upgrade the pieces independently. The only one with published images, so the only one you can run without building |
+| [`Docker/`](Docker/) | Three containers — PocketBase, API Server, Web App | You want to scale, replace or upgrade the pieces independently |
 | [`Docker-AIO/`](Docker-AIO/) | One container, all three under supervisord (nginx serves the SPA) | One host, one thing to run |
 
 To build from this tree:
@@ -227,12 +227,12 @@ Copy-Item .env.example .env
 docker compose up -d --build
 ```
 
-Or, for `Docker/` only, to pull prebuilt images instead of building —
+Or, in either folder, to pull prebuilt images instead of building —
 `docker-compose.prod.yml` and `.env.prod.example` are the only two files you need,
 so this works without cloning the repository:
 
 ```powershell
-cd Docker
+cd Docker                      # or Docker-AIO
 Copy-Item .env.prod.example .env
 # edit .env: PB_ADMIN_* and GSMNODE_SUPERADMIN_* at minimum
 docker compose -f docker-compose.prod.yml up -d
@@ -249,20 +249,21 @@ published image.
 
 ### Published images
 
-Three images, on both registries, `linux/amd64` only — on arm64 (Raspberry Pi,
-Apple Silicon) build from source with the first recipe above. `Docker-AIO/` has
-no published image; it always builds.
+On Docker Hub, `linux/amd64` only — on arm64 (Raspberry Pi, Apple Silicon) build
+from source with the first recipe above.
 
-| | GHCR (the default) | Docker Hub |
-|---|---|---|
-| API Server | `ghcr.io/tajniak81/gsmnode-api-server` | `tajniak81/gsmnode-api-server` |
-| Web App | `ghcr.io/tajniak81/gsmnode-web-app` | `tajniak81/gsmnode-web-app` |
-| PocketBase | `ghcr.io/tajniak81/pocketbase-docker-root` | `tajniak81/pocketbase-docker-root` |
+| | Image |
+|---|---|
+| API Server | `tajniak81/gsmnode-api-server` |
+| Web App | `tajniak81/gsmnode-web-app` |
+| PocketBase | `tajniak81/pocketbase-docker-root` |
+| All-in-one | `tajniak81/gsmnode-aio` |
 
-`docker-compose.prod.yml` defaults to the GHCR ones at `:latest`. Set `PB_IMAGE`
-/ `API_IMAGE` / `WEB_IMAGE` in `.env` to pin a version, switch to Docker Hub, or
-point at your own build — the gsmnode images also carry `0`, `0.0`, `0.0.4` and
-the short commit sha, and the PocketBase one tracks PocketBase's own version.
+`Docker/docker-compose.prod.yml` defaults to the first three at `:latest`. Set
+`PB_IMAGE` / `API_IMAGE` / `WEB_IMAGE` in `.env` to pin a version or point at your
+own build — the gsmnode images also carry `1`, `1.0`, `1.0.0` and the short commit
+sha, and the PocketBase one tracks PocketBase's own version. The all-in-one image
+goes in `AIO_IMAGE`, see [`Docker-AIO/`](Docker-AIO/).
 
 `Docker/docker-compose.prod.yml` binds the API panel and the PocketBase admin UI
 to localhost, leaving only the Web App on the network (`PB_BIND` / `API_BIND`

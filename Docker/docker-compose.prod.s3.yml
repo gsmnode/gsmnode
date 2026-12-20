@@ -25,7 +25,7 @@ name: gsmnode
 
 services:
   pocketbase:
-    image: "${PB_IMAGE:-ghcr.io/tajniak81/pocketbase-docker-root:latest}"
+    image: "${PB_IMAGE:-tajniak81/pocketbase-docker-root:latest}"
     container_name: gsmnode-pocketbase
     restart: unless-stopped
     extra_hosts:
@@ -54,7 +54,7 @@ services:
       start_period: 10s
 
   api-server:
-    image: "${API_IMAGE:-ghcr.io/tajniak81/gsmnode-api-server:latest}"
+    image: "${API_IMAGE:-tajniak81/gsmnode-api-server:latest}"
     container_name: gsmnode-api
     restart: unless-stopped
     extra_hosts:
@@ -108,7 +108,7 @@ services:
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8080}:8080"
 
   web-app:
-    image: "${WEB_IMAGE:-ghcr.io/tajniak81/gsmnode-web-app:latest}"
+    image: "${WEB_IMAGE:-tajniak81/gsmnode-web-app:latest}"
     container_name: gsmnode-web
     restart: unless-stopped
     depends_on:
