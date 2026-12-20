@@ -1,13 +1,15 @@
 package app.gsmnode.phoneagent
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
 
-/// Surfaces incoming and outgoing call events to Dart via SmsBridge.callSink.
+/// Records incoming and outgoing call events for Dart, see EventStore.
 ///
 /// Android reports call state as transitions (RINGING → OFFHOOK → IDLE), not
 /// discrete events, so we keep a little state across broadcasts to classify each
@@ -30,11 +32,21 @@ class CallReceiver : BroadcastReceiver() {
             Intent.ACTION_NEW_OUTGOING_CALL -> {
                 outgoingNumber = intent.getStringExtra(Intent.EXTRA_PHONE_NUMBER)
             }
-            TelephonyManager.ACTION_PHONE_STATE_CHANGED -> handleState(intent)
+            TelephonyManager.ACTION_PHONE_STATE_CHANGED -> handleState(context, intent)
         }
     }
 
-    private fun handleState(intent: Intent) {
+    private fun handleState(context: Context, intent: Intent) {
+        // With READ_CALL_LOG, Android 9+ announces every state twice, once with
+        // the number and once without, in no guaranteed order. Only the former
+        // will do: acting on the other would make this one look like a repeat.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            !intent.hasExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.READ_CALL_LOG
+            ) == PackageManager.PERMISSION_GRANTED
+        ) return
+
         val stateStr = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
         val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
         val state = when (stateStr) {
@@ -46,17 +58,18 @@ class CallReceiver : BroadcastReceiver() {
 
         when (state) {
             TelephonyManager.CALL_STATE_RINGING -> {
-                ringNumber = number
+                // Empty when withheld; null would mean there is no incoming call.
+                ringNumber = number ?: ""
                 wasAnswered = false
                 startedAtMs = System.currentTimeMillis()
-                emit(number ?: "", "incoming", "ringing", null)
+                emit(context, number ?: "", "incoming", "ringing", null)
             }
             TelephonyManager.CALL_STATE_OFFHOOK -> {
                 wasAnswered = true
                 startedAtMs = System.currentTimeMillis()
                 // An OFFHOOK not preceded by RINGING is the outgoing call connecting.
                 if (lastState != TelephonyManager.CALL_STATE_RINGING && outgoingNumber != null) {
-                    emit(outgoingNumber ?: "", "outgoing", "answered", null)
+                    emit(context, outgoingNumber ?: "", "outgoing", "answered", null)
                 }
             }
             TelephonyManager.CALL_STATE_IDLE -> {
@@ -64,13 +77,13 @@ class CallReceiver : BroadcastReceiver() {
                     ((System.currentTimeMillis() - startedAtMs) / 1000).toInt() else null
                 when {
                     outgoingNumber != null -> {
-                        emit(outgoingNumber!!, "outgoing", "completed", durationSec)
+                        emit(context, outgoingNumber!!, "outgoing", "completed", durationSec)
                     }
                     ringNumber != null && wasAnswered -> {
-                        emit(ringNumber!!, "incoming", "completed", durationSec)
+                        emit(context, ringNumber!!, "incoming", "completed", durationSec)
                     }
                     ringNumber != null -> {
-                        emit(ringNumber!!, "incoming", "missed", null)
+                        emit(context, ringNumber!!, "incoming", "missed", null)
                     }
                 }
                 ringNumber = null
@@ -82,15 +95,15 @@ class CallReceiver : BroadcastReceiver() {
         lastState = state
     }
 
-    private fun emit(number: String, direction: String, status: String, duration: Int?) {
+    private fun emit(
+        context: Context, number: String, direction: String, status: String, duration: Int?
+    ) {
         val payload = HashMap<String, Any?>()
         payload["number"] = number
         payload["direction"] = direction
         payload["status"] = status
         payload["timestamp"] = System.currentTimeMillis()
         if (duration != null) payload["duration"] = duration
-        Handler(Looper.getMainLooper()).post {
-            SmsBridge.callSink?.success(payload)
-        }
+        EventStore.append(context, "call", payload)
     }
 }

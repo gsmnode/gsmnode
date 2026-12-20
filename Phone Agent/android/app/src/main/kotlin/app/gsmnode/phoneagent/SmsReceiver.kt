@@ -5,14 +5,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Handler
-import android.os.Looper
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 
-/// Receives incoming SMS and forwards each message to Dart via the EventChannel
-/// sink held by SmsBridge. Works while the app process is alive.
+/// Receives incoming SMS and records each message for Dart, see EventStore.
 class SmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -36,7 +33,8 @@ class SmsReceiver : BroadcastReceiver() {
             timestamp = m.timestampMillis
         }
 
-        emit(
+        EventStore.append(
+            context, "incoming",
             mapOf(
                 "type" to "sms",
                 "from" to from,
@@ -67,7 +65,8 @@ class SmsReceiver : BroadcastReceiver() {
             bytes.toByteArray(), android.util.Base64.NO_WRAP
         )
 
-        emit(
+        EventStore.append(
+            context, "incoming",
             mapOf(
                 "type" to "data",
                 "from" to from,
@@ -78,13 +77,6 @@ class SmsReceiver : BroadcastReceiver() {
                 "simSlot" to receivingSlot(context, intent),
             )
         )
-    }
-
-    private fun emit(payload: Map<String, Any?>) {
-        // EventSink must be touched on the main thread.
-        Handler(Looper.getMainLooper()).post {
-            SmsBridge.incomingSink?.success(payload)
-        }
     }
 
     /// Resolves which SIM slot an incoming SMS arrived on. The broadcast carries a

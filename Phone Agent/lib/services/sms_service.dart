@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
+
+import 'mms_notification.dart';
 
 /// An incoming message delivered from the native side. [type] is 'sms', 'data',
 /// or 'mms'. For data SMS, [dataPayload] holds base64 bytes on [dataPort]. For
@@ -32,6 +36,44 @@ class IncomingSms {
     this.subject = '',
     this.attachments = const [],
   });
+
+  /// Reads an 'incoming' event. Returns null for an MMS push that does not
+  /// announce a message. An MMS arrives as its raw notification PDU.
+  static IncomingSms? fromMap(Map<String, dynamic> map) {
+    final type = map['type'] as String? ?? 'sms';
+    var from = map['from'] as String? ?? '';
+    var subject = '';
+    if (type == 'mms') {
+      final mms = parseMmsNotification(base64.decode(map['pdu'] as String));
+      if (mms == null) return null;
+      from = mms.from;
+      subject = mms.subject;
+    }
+    return IncomingSms(
+      _orUnknown(from),
+      map['body'] as String? ?? '',
+      _time(map),
+      type: type,
+      simSlot: _slot(map),
+      dataPayload: map['dataPayload'] as String? ?? '',
+      dataPort: (map['dataPort'] as num?)?.toInt(),
+      subject: subject,
+    );
+  }
+}
+
+/// The server insists on a number, so a withheld one needs a name.
+String _orUnknown(String number) =>
+    number.trim().isEmpty ? 'unknown' : number;
+
+DateTime _time(Map<String, dynamic> map) {
+  final ts = (map['timestamp'] as num?)?.toInt();
+  return ts != null ? DateTime.fromMillisecondsSinceEpoch(ts) : DateTime.now();
+}
+
+int? _slot(Map<String, dynamic> map) {
+  final slot = (map['simSlot'] as num?)?.toInt();
+  return (slot != null && slot >= 0) ? slot : null;
 }
 
 /// An incoming/outgoing call event surfaced by the native call receiver.
@@ -51,6 +93,15 @@ class IncomingCall {
     this.simSlot,
     this.duration,
   });
+
+  factory IncomingCall.fromMap(Map<String, dynamic> map) => IncomingCall(
+        _orUnknown(map['number'] as String? ?? ''),
+        map['direction'] as String? ?? 'incoming',
+        map['status'] as String? ?? 'ringing',
+        _time(map),
+        simSlot: _slot(map),
+        duration: (map['duration'] as num?)?.toInt(),
+      );
 }
 
 /// A SIM card active in the device, as enumerated by the native side.
@@ -91,40 +142,83 @@ class SmsStatus {
   final String? messageId;
   final String kind; // 'sent' or 'delivered'
   final bool success;
-  SmsStatus(this.messageId, this.kind, this.success);
+
+  /// Status of a delivery report's PDU and the [format] ('3gpp' or '3gpp2') it
+  /// is encoded in. Null when the platform handed over no readable PDU.
+  final int? pduStatus;
+  final String? format;
+
+  /// Which of the message's recipients and SMS parts this is about.
+  final int recipient;
+  final int recipients;
+  final int part;
+  final int parts;
+
+  SmsStatus(
+    this.messageId,
+    this.kind,
+    this.success, {
+    this.pduStatus,
+    this.format,
+    this.recipient = 0,
+    this.recipients = 1,
+    this.part = 0,
+    this.parts = 1,
+  });
+
+  factory SmsStatus.fromMap(Map<String, dynamic> map) => SmsStatus(
+        map['messageId'] as String?,
+        map['status'] as String? ?? '',
+        map['success'] == true,
+        pduStatus: (map['pduStatus'] as num?)?.toInt(),
+        format: map['format'] as String?,
+        recipient: (map['recipient'] as num?)?.toInt() ?? 0,
+        recipients: (map['recipients'] as num?)?.toInt() ?? 1,
+        part: (map['part'] as num?)?.toInt() ?? 0,
+        parts: (map['parts'] as num?)?.toInt() ?? 1,
+      );
 }
 
 /// Bridges to the native Android side: SmsManager (text/data/MMS sending),
-/// BroadcastReceivers (incoming SMS/data/MMS + calls), send/delivery
-/// PendingIntents (status), and the foreground service. See android_overlay/.
+/// the foreground service, and the events recorded by the BroadcastReceivers
+/// (incoming SMS/data/MMS, calls, send/delivery status). See android_overlay/.
 class SmsService {
   static const _method = MethodChannel('app.gsmnode.phoneagent/sms');
-  static const _events = EventChannel('app.gsmnode.phoneagent/sms_incoming');
-  static const _status = EventChannel('app.gsmnode.phoneagent/sms_status');
-  static const _calls = EventChannel('app.gsmnode.phoneagent/call_incoming');
+  static const _events = EventChannel('app.gsmnode.phoneagent/events');
 
   /// Sends a text SMS via the device radio. [simSlot] is 0-based; null = default.
-  /// [messageId] is echoed back on the status stream for correlation.
+  /// [messageId] is echoed back in the status events for correlation, as are
+  /// [recipient] and [recipients]: which of the message's numbers this is.
   Future<void> sendSms(String phoneNumber, String message,
-      {int? simSlot, String? messageId}) async {
+      {int? simSlot,
+      String? messageId,
+      int recipient = 0,
+      int recipients = 1}) async {
     await _method.invokeMethod('sendSms', {
       'phone': phoneNumber,
       'message': message,
       'simSlot': simSlot,
       'messageId': messageId,
+      'recipient': recipient,
+      'recipients': recipients,
     });
   }
 
   /// Sends a binary data SMS to [port]. [payloadBase64] is the base64-encoded
   /// bytes to transmit.
   Future<void> sendDataSms(String phoneNumber, String payloadBase64, int port,
-      {int? simSlot, String? messageId}) async {
+      {int? simSlot,
+      String? messageId,
+      int recipient = 0,
+      int recipients = 1}) async {
     await _method.invokeMethod('sendDataSms', {
       'phone': phoneNumber,
       'payload': payloadBase64,
       'port': port,
       'simSlot': simSlot,
       'messageId': messageId,
+      'recipient': recipient,
+      'recipients': recipients,
     });
   }
 
@@ -172,56 +266,12 @@ class SmsService {
   Future<bool> isServiceRunning() async =>
       (await _method.invokeMethod<bool>('isServiceRunning')) ?? false;
 
-  /// Stream of incoming SMS / data SMS / MMS (active while the process is alive).
-  Stream<IncomingSms> incomingSms() {
-    return _events.receiveBroadcastStream().map((event) {
-      final map = Map<String, dynamic>.from(event as Map);
-      final ts = map['timestamp'] as int?;
-      final slot = (map['simSlot'] as num?)?.toInt();
-      final atts = (map['attachments'] as List?)
-              ?.map((e) => Map<String, dynamic>.from(e as Map))
-              .toList() ??
-          const <Map<String, dynamic>>[];
-      return IncomingSms(
-        map['from'] as String? ?? '',
-        map['body'] as String? ?? '',
-        ts != null ? DateTime.fromMillisecondsSinceEpoch(ts) : DateTime.now(),
-        type: map['type'] as String? ?? 'sms',
-        simSlot: (slot != null && slot >= 0) ? slot : null,
-        dataPayload: map['dataPayload'] as String? ?? '',
-        dataPort: (map['dataPort'] as num?)?.toInt(),
-        subject: map['subject'] as String? ?? '',
-        attachments: atts,
-      );
-    });
-  }
+  /// Where the native side records its events, see EventStore.kt. The gateway
+  /// keeps its own files there too.
+  Future<String> dataDir() async =>
+      (await _method.invokeMethod<String>('getDataDir'))!;
 
-  /// Stream of incoming/outgoing call events reported by the native receiver.
-  Stream<IncomingCall> incomingCalls() {
-    return _calls.receiveBroadcastStream().map((event) {
-      final map = Map<String, dynamic>.from(event as Map);
-      final ts = map['timestamp'] as int?;
-      final slot = (map['simSlot'] as num?)?.toInt();
-      return IncomingCall(
-        map['number'] as String? ?? '',
-        map['direction'] as String? ?? 'incoming',
-        map['status'] as String? ?? 'ringing',
-        ts != null ? DateTime.fromMillisecondsSinceEpoch(ts) : DateTime.now(),
-        simSlot: (slot != null && slot >= 0) ? slot : null,
-        duration: (map['duration'] as num?)?.toInt(),
-      );
-    });
-  }
-
-  /// Stream of send/delivery status reports for outbound messages.
-  Stream<SmsStatus> smsStatus() {
-    return _status.receiveBroadcastStream().map((event) {
-      final map = Map<String, dynamic>.from(event as Map);
-      return SmsStatus(
-        map['messageId'] as String?,
-        map['kind'] as String? ?? '',
-        map['success'] == true,
-      );
-    });
-  }
+  /// Fires when the native side has recorded another event. Only a nudge: the
+  /// event itself waits on disk, whether or not anybody is listening.
+  Stream<void> events() => _events.receiveBroadcastStream();
 }

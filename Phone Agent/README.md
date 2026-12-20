@@ -62,9 +62,11 @@ Copy-Item -Recurse -Force android_overlay/* android/
 
 It carries `app/src/main/AndroidManifest.xml` (SMS/MMS/call permissions and the
 receivers) plus the Kotlin bridge in `app/src/main/kotlin/app/gsmnode/phoneagent/`:
-`MainActivity.kt` (send), `SmsReceiver.kt` / `MmsReceiver.kt` / `CallReceiver.kt`
-(inbound), `SmsStatusReceiver.kt` (delivery reports), `MmsPduBuilder.kt` and
-`GatewayForegroundService.kt`.
+`SmsBridge.kt` (send), `SmsReceiver.kt` / `MmsReceiver.kt` / `CallReceiver.kt`
+(inbound), `SmsStatusReceiver.kt` (delivery reports), `EventStore.kt` (hands what
+they receive to Dart), `BootReceiver.kt`, `MmsPduBuilder.kt` and
+`GatewayForegroundService.kt`, and the backup rules and FileProvider paths in
+`app/src/main/res/xml/`.
 
 If Gradle complains about SDK levels, set `minSdkVersion 23` (or higher) in
 `android/app/build.gradle`.
@@ -120,8 +122,12 @@ lib/
   services/
     storage.dart            persisted settings/tokens (shared_preferences)
     api_client.dart         API Server HTTP client
-    sms_service.dart        platform-channel bridge (send + incoming stream)
+    sms_service.dart        platform-channel bridge (send + native events)
     gateway_service.dart    the poll → send → report loop + inbox forwarding
+    gateway_store.dart      what the gateway keeps on disk: events, outbox, progress
+    outbox.dart             reports and inbox posts, kept until the server has them
+    delivery.dart           delivery-report decoding, per-part/recipient outcome
+    mms_notification.dart   sender + subject from an MMS notification PDU
     crypto_service.dart     AES-256-GCM + PBKDF2 (matches the Web App)
     biometric_service.dart  face/fingerprint prompts
     app_lock.dart           the App lock preference, armed by a prompt
@@ -134,8 +140,10 @@ android_overlay/            native Android files to copy after `flutter create`
 ```
 
 The Dart and Kotlin halves meet on channels named after the application id:
-`app.gsmnode.phoneagent/sms` (send), `/sms_incoming`, `/sms_status`,
-`/call_incoming`, and the `app.gsmnode.phoneagent.SMS_STATUS` broadcast action.
+`app.gsmnode.phoneagent/sms` (send), `/events` (a nudge that an event is waiting),
+and the `app.gsmnode.phoneagent.SMS_STATUS` broadcast action. The events
+themselves are JSON files written by `EventStore.kt` and read by
+`gateway_store.dart`, so their field names have to match as well.
 They agree by **string equality alone** — nothing checks them at compile time, so
 a rename that misses one side builds, installs and starts cleanly, then fails on
 the first SMS. Change both, or neither.
@@ -145,9 +153,20 @@ the first SMS. Change both, or neither.
 - **Foreground service** (`GatewayForegroundService.kt`): starting the gateway
   launches an ongoing-notification foreground service + partial wakelock, so the
   poll/send loop keeps running while the screen is off or the app is backgrounded.
-- **Delivery reports**: `MainActivity.sendSms` attaches `sent`/`delivered`
-  PendingIntents; `SmsStatusReceiver` forwards the outcome (tagged with the
-  message id) to Dart, which reports `Delivered`/`Failed` to the API Server.
+  Its type is `specialUse`: Android 15 cuts a `dataSync` service off after 6 hours.
+  (Google Play asks for a justification of that type when publishing there.)
+- **Restart**: `BootReceiver` brings a gateway that was left running back after a
+  reboot or an app update. With a screen lock set, Android delivers the boot
+  broadcast only once the phone has been unlocked for the first time.
+- **Delivery reports**: `SmsBridge.sendSms` attaches `sent`/`delivered`
+  PendingIntents to every part; `SmsStatusReceiver` passes on the outcome (tagged
+  with the message id) and the status inside the report's PDU. A message is
+  `Delivered` once all its parts have arrived, and `Failed` if any did not.
+- **Nothing is lost to an outage**: incoming SMS/MMS/calls are written to disk the
+  moment they arrive, and everything owed to the server waits in an on-disk outbox
+  until it answers (at most 1000 entries, for 7 days). Delivery is *at least once*:
+  if an answer is lost on the way, the same inbox item can be posted twice. While
+  the gateway is stopped nothing is recorded.
 
 ## App lock (face / fingerprint)
 
@@ -229,9 +248,8 @@ heartbeat, so the Web App / API can offer real slot choices.
   `push_token`, but nothing populates it. Requires a Firebase project +
   `google-services.json` + server-side FCM sending in the API Server.
 - **Per-recipient delivery state**: a message with several recipients is one
-  server-side record, so all of its send/delivery callbacks report against the
-  same id and the last one wins. Mixed outcomes across recipients are therefore
-  not represented faithfully.
+  server-side record with one status. It becomes `Delivered` only when every
+  recipient has it, and `Failed` if any did not — which of them is not recorded.
 
 ## Publishing
 

@@ -19,7 +19,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Android 13+ runtime permission for the ongoing service notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Face / fingerprint prompt behind the App lock -->
@@ -28,6 +28,8 @@
     <application
         android:label="gsmnode agent"
         android:name=".GsmNodeApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher">
 
         <activity
@@ -90,6 +92,16 @@
             android:name=".SmsStatusReceiver"
             android:exported="false" />
 
+        <!-- Restarts the gateway after a reboot or an app update -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Shares the composed MMS PDU with the platform MMS stack -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -101,11 +113,17 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Foreground service that keeps the gateway loop alive -->
+        <!-- Foreground service that keeps the gateway loop alive. Not dataSync:
+             Android 15 stops that after 6 hours and bars it from starting at
+             boot, and no other type covers a round-the-clock SMS relay. -->
         <service
             android:name=".GatewayForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Relays SMS, MMS and calls between this phone's SIM and the user's own gateway server, continuously and without the screen being on." />
+        </service>
 
         <meta-data
             android:name="flutterEmbedding"

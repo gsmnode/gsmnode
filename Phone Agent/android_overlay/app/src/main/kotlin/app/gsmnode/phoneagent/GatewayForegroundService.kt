@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -25,6 +26,7 @@ class GatewayForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     companion object {
+        private const val TAG = "GatewayService"
         private const val CHANNEL_ID = "sms_gateway_service"
         private const val NOTIFICATION_ID = 4711
 
@@ -51,7 +53,15 @@ class GatewayForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundCompat()
+        try {
+            startForegroundCompat()
+        } catch (e: RuntimeException) {
+            // Android 12+ may refuse this to an app in the background, a restart
+            // by the system included. Dart tries again once a minute.
+            Log.w(TAG, "not allowed into the foreground", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         acquireWakeLock()
         // Restart if the system kills the service.
         return START_STICKY
@@ -69,11 +79,18 @@ class GatewayForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+    }
+
+    /// Android 15+ limits how long some service types may run, and crashes an app
+    /// that does not stop when told. Ours has no limit today.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "stopped by the system's time limit")
+        stopSelf()
     }
 
     @Suppress("WakelockTimeout")

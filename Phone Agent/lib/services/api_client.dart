@@ -1,14 +1,24 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../models/message.dart';
+import 'outbox.dart';
 import 'storage.dart';
 
 class ApiException implements Exception {
   final int status;
   final String message;
-  ApiException(this.status, this.message);
+
+  /// False when the body was not the API Server's own error envelope, i.e. a
+  /// proxy or captive portal answered in its place.
+  final bool fromServer;
+  ApiException(this.status, this.message, {this.fromServer = true});
+
+  /// Whether the same request may succeed later.
+  bool get retryable =>
+      !fromServer || status >= 500 || const {401, 403, 408, 429}.contains(status);
   @override
   String toString() => 'ApiException($status): $message';
 }
@@ -16,6 +26,17 @@ class ApiException implements Exception {
 /// Client for the API Server. Uses the user JWT for login/registration and the
 /// opaque device token for the mobile gateway endpoints.
 class ApiClient {
+  // Without a limit a connection that dies quietly (Wi-Fi to mobile, say) is
+  // awaited forever, and the loop that awaits it stops with it.
+  static const _timeout = Duration(seconds: 30);
+
+  /// Longer than the server's own 30s limit on writing a response: the messages
+  /// in it are already claimed, so giving up early would lose them.
+  static const _pullTimeout = Duration(seconds: 60);
+
+  /// An inbox post can carry megabytes of MMS over a slow uplink.
+  static const _uploadTimeout = Duration(minutes: 3);
+
   final Storage storage;
   final http.Client _http;
 
@@ -32,14 +53,20 @@ class ApiClient {
       };
 
   dynamic _decode(http.Response res) {
-    final body = res.body.isNotEmpty ? jsonDecode(res.body) : null;
+    dynamic parse() => res.body.isNotEmpty ? jsonDecode(res.body) : null;
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      final msg = (body is Map && body['error'] != null)
-          ? body['error'].toString()
-          : 'HTTP ${res.statusCode}';
-      throw ApiException(res.statusCode, msg);
+      dynamic body;
+      try {
+        body = parse();
+      } on FormatException {
+        // An error page from something in between; the status still counts.
+      }
+      final known = body is Map && body['error'] != null;
+      throw ApiException(
+          res.statusCode, known ? body['error'].toString() : 'HTTP ${res.statusCode}',
+          fromServer: known);
     }
-    return body;
+    return parse();
   }
 
   /// Authenticates a user and stores the JWT. Returns the user email.
@@ -48,7 +75,7 @@ class ApiClient {
       _uri('/api/auth/login'),
       headers: _headers(null),
       body: jsonEncode({'email': email, 'password': password}),
-    );
+    ).timeout(_timeout);
     final data = _decode(res) as Map<String, dynamic>;
     storage.jwt = data['access_token'] as String?;
     final user = data['user'] as Map<String, dynamic>?;
@@ -77,7 +104,7 @@ class ApiClient {
         'app_version': appVersion,
         if (pushToken != null) 'push_token': pushToken,
       }),
-    );
+    ).timeout(_timeout);
     final data = _decode(res) as Map<String, dynamic>;
     storage.deviceId = deviceId;
     storage.deviceName = name;
@@ -89,7 +116,7 @@ class ApiClient {
     final res = await _http.get(
       _uri('/api/mobile/v1/messages'),
       headers: _headers(storage.deviceToken),
-    );
+    ).timeout(_pullTimeout);
     final data = _decode(res) as Map<String, dynamic>;
     final items = (data['items'] as List<dynamic>? ?? []);
     return items
@@ -97,33 +124,37 @@ class ApiClient {
         .toList();
   }
 
-  /// Reports a message's delivery state back to the server.
-  Future<void> reportMessage(String id, String status, {String? error}) async {
-    final res = await _http.patch(
-      _uri('/api/mobile/v1/messages/$id'),
-      headers: _headers(storage.deviceToken),
-      body: jsonEncode({'status': status, if (error != null) 'error': error}),
-    );
+  /// Delivers one request from the outbox.
+  Future<void> send(OutboxRequest r) async {
+    final req = http.Request(r.method, _uri(r.path))
+      ..headers.addAll(_headers(storage.deviceToken))
+      ..body = jsonEncode(r.body);
+    final res = await _http
+        .send(req)
+        .then(http.Response.fromStream)
+        .timeout(r.path.endsWith('/inbox') ? _uploadTimeout : _timeout);
     _decode(res);
   }
 
-  /// Posts an incoming SMS, data SMS, or MMS to the server's inbox. [type] is
-  /// 'sms' (default), 'data', or 'mms'. [simSlot] is the 0-based slot the message
+  /// A message's delivery state, for the outbox.
+  static OutboxRequest messageReport(String id, String status, {String? error}) =>
+      OutboxRequest('PATCH', '/api/mobile/v1/messages/$id', 'message $id',
+          {'status': status, if (error != null) 'error': error});
+
+  /// An incoming SMS, data SMS, or MMS for the server's inbox. [type] is 'sms'
+  /// (default), 'data', or 'mms'. [simSlot] is the 0-based slot the message
   /// arrived on. When [encrypted] is true, phone_number + message are already
-  /// ciphertext.
-  Future<void> postInbox(String phoneNumber, String message,
-      {String type = 'sms',
-      DateTime? receivedAt,
-      int? simSlot,
-      bool encrypted = false,
-      String? dataPayload,
-      int? dataPort,
-      String? subject,
-      List<Map<String, dynamic>>? attachments}) async {
-    final res = await _http.post(
-      _uri('/api/mobile/v1/inbox'),
-      headers: _headers(storage.deviceToken),
-      body: jsonEncode({
+  /// ciphertext. [lane] only has to be unique: inbox posts need no order.
+  static OutboxRequest inboxPost(String lane, String phoneNumber, String message,
+          {String type = 'sms',
+          DateTime? receivedAt,
+          int? simSlot,
+          bool encrypted = false,
+          String? dataPayload,
+          int? dataPort,
+          String? subject,
+          List<Map<String, dynamic>>? attachments}) =>
+      OutboxRequest('POST', '/api/mobile/v1/inbox', lane, {
         'type': type,
         'phone_number': phoneNumber,
         'message': message,
@@ -135,32 +166,23 @@ class ApiClient {
         if (dataPort != null) 'data_port': dataPort,
         if (subject != null) 'subject': subject,
         if (attachments != null) 'attachments': attachments,
-      }),
-    );
-    _decode(res);
-  }
+      });
 
-  /// Reports an incoming/outgoing call event to the server's call log.
-  Future<void> reportCall(String phoneNumber,
-      {required String direction,
-      required String status,
-      int? simSlot,
-      int? duration,
-      DateTime? startedAt}) async {
-    final res = await _http.post(
-      _uri('/api/mobile/v1/calls'),
-      headers: _headers(storage.deviceToken),
-      body: jsonEncode({
+  /// An incoming/outgoing call event for the server's call log.
+  static OutboxRequest callReport(String phoneNumber,
+          {required String direction,
+          required String status,
+          int? simSlot,
+          int? duration,
+          DateTime? startedAt}) =>
+      OutboxRequest('POST', '/api/mobile/v1/calls', 'calls', {
         'phone_number': phoneNumber,
         'direction': direction,
         'status': status,
         if (simSlot != null) 'sim_slot': simSlot,
         if (duration != null) 'duration': duration,
         if (startedAt != null) 'started_at': startedAt.toUtc().toIso8601String(),
-      }),
-    );
-    _decode(res);
-  }
+      });
 
   /// The running build's `version+build` string. Registration is not worth
   /// failing over a missing platform channel, so this falls back to the version
@@ -183,7 +205,7 @@ class ApiClient {
       _uri('/api/mobile/v1/ping'),
       headers: _headers(storage.deviceToken),
       body: sims != null ? jsonEncode({'sims': sims}) : null,
-    );
+    ).timeout(_timeout);
     _decode(res);
   }
 
@@ -193,7 +215,7 @@ class ApiClient {
     final res = await _http.post(
       _uri('/api/mobile/v1/offline'),
       headers: _headers(storage.deviceToken),
-    );
+    ).timeout(_timeout);
     _decode(res);
   }
 }
