@@ -5,8 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../main.dart';
-import '../services/api_client.dart';
 import '../services/crypto_service.dart';
+import '../services/paged_list.dart';
 import '../theme.dart';
 import '../widgets/ui.dart';
 
@@ -47,59 +47,64 @@ class _Row {
 }
 
 class _InboxScreenState extends State<InboxScreen> {
-  List<_Row> _rows = const [];
-  bool _loading = true;
-  String? _error;
+  static const _tabs = ['all', 'sms', 'data', 'mms'];
   String _tab = 'all';
 
-  /// Counts loads, so that one overtaken by a newer knows to drop its answer.
-  int _seq = 0;
+  /// How many of each the server has, once known.
+  final _counts = <String, int>{};
+
+  late final _list = PagedList<_Row>(
+    fetch: (query) => _fetch(_tab, query),
+    toRow: _Row.new,
+    onRows: _open,
+  );
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _refresh();
   }
 
-  Future<void> _load() async {
-    final seq = ++_seq;
-    bool stale() => !mounted || seq != _seq;
-    if (mounted) setState(() => _loading = true);
-    try {
-      final res = await apiClient.get('/inbox');
-      if (stale()) return;
-      final rows = itemsOf(res).map(_Row.new).toList();
-      setState(() {
-        _rows = rows;
-        _error = null;
-        _loading = false;
-      });
-      unawaited(CryptoService.openEach(
-        rows.where((r) => r.encrypted),
-        (r) async {
-          final (phoneNumber, message) = await r.open();
-          if (stale()) return;
-          setState(() {
-            r.phoneNumber = phoneNumber;
-            r.message = message;
-          });
-        },
-        stopped: stale,
-      ));
-    } catch (e) {
-      if (stale()) return;
-      setState(() {
-        _error = describeError(e);
-        _loading = false;
-      });
+  @override
+  void dispose() {
+    _list.dispose();
+    super.dispose();
+  }
+
+  Future<dynamic> _fetch(String tab, String query) async {
+    final res = await apiClient
+        .get('/inbox?$query${tab == 'all' ? '' : '&type=$tab'}');
+    final total = PagedList.totalOf(res);
+    if (mounted && total != null) setState(() => _counts[tab] = total);
+    return res;
+  }
+
+  /// Reloads the open tab, and the counts on the others (one row each will do).
+  Future<void> _refresh() {
+    for (final tab in _tabs) {
+      if (tab != _tab) {
+        unawaited(_fetch(tab, 'page=1&per_page=1')
+            .then<void>((_) {}, onError: (_) {}));
+      }
     }
+    return _list.load();
   }
 
-  int _countOf(String tab) =>
-      tab == 'all' ? _rows.length : _rows.where((r) => r.type == tab).length;
-
-  List<_Row> get _visible =>
-      _tab == 'all' ? _rows : _rows.where((r) => r.type == _tab).toList();
+  /// Fills in the encrypted rows as they are opened.
+  void _open(List<_Row> rows, bool Function() stale) {
+    unawaited(CryptoService.openEach(
+      rows.where((r) => r.encrypted),
+      (r) async {
+        final (phoneNumber, message) = await r.open();
+        if (stale()) return;
+        setState(() {
+          r.phoneNumber = phoneNumber;
+          r.message = message;
+        });
+      },
+      stopped: stale,
+    ));
+  }
 
   static IconData _iconFor(String type) => switch (type) {
         'data' => Icons.data_object,
@@ -120,10 +125,13 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _list, builder: (_, __) => _body(context));
+
+  Widget _body(BuildContext context) {
     final cg = context.cg;
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _refresh,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
         children: [
@@ -133,43 +141,48 @@ class _InboxScreenState extends State<InboxScreen> {
             actions: [
               IconButton(
                 tooltip: 'Refresh',
-                onPressed: _load,
+                onPressed: _refresh,
                 icon: Icon(Icons.refresh, size: 20, color: cg.textSecondary),
               ),
             ],
           ),
           FilterChipsRow<String>(
             value: _tab,
-            onChanged: (t) => setState(() => _tab = t),
+            onChanged: (t) {
+              if (t == _tab) return;
+              setState(() => _tab = t);
+              _list.restart();
+            },
             options: [
               FilterChipOption('all', 'All',
-                  icon: Icons.chat_bubble_outline, count: _countOf('all')),
+                  icon: Icons.chat_bubble_outline, count: _counts['all']),
               FilterChipOption('sms', 'SMS',
-                  icon: Icons.chat_bubble_outline, count: _countOf('sms')),
+                  icon: Icons.chat_bubble_outline, count: _counts['sms']),
               FilterChipOption('data', 'Data SMS',
-                  icon: Icons.data_object, count: _countOf('data')),
+                  icon: Icons.data_object, count: _counts['data']),
               FilterChipOption('mms', 'MMS',
-                  icon: Icons.image_outlined, count: _countOf('mms')),
+                  icon: Icons.image_outlined, count: _counts['mms']),
             ],
           ),
           const SizedBox(height: 16),
-          if (_error != null) ...[
-            MessageBanner(_error!),
+          if (_list.error != null) ...[
+            MessageBanner(_list.error!),
             const SizedBox(height: 12),
           ],
-          if (_loading)
+          if (_list.loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 40),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_visible.isEmpty)
+          else if (_list.rows.isEmpty && _list.error == null)
             EmptyState('No ${_tab == 'all' ? '' : '$_tab '}messages yet.')
           else
-            for (final r in _visible)
+            for (final r in _list.rows)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: _inboxCard(r),
               ),
+          LoadMore(_list),
         ],
       ),
     );

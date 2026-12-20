@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../services/api_client.dart';
+import '../services/paged_list.dart';
 import '../theme.dart';
 
 /// The small caps mono label the Web App calls `.gn-eyebrow`.
@@ -185,6 +186,34 @@ class EmptyState extends StatelessWidget {
         text,
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 13, color: cg.textMuted),
+      ),
+    );
+  }
+}
+
+/// The foot of a [PagedList]: a button for the next page, while there is one.
+class LoadMore extends StatelessWidget {
+  const LoadMore(this.list, {super.key});
+
+  final PagedList<dynamic> list;
+
+  @override
+  Widget build(BuildContext context) {
+    if (list.loading || !list.hasMore) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        children: [
+          // Here rather than on top, which is out of sight from the button.
+          if (list.moreError != null) ...[
+            MessageBanner(list.moreError!),
+            const SizedBox(height: 8),
+          ],
+          OutlinedButton(
+            onPressed: list.loadingMore ? null : list.loadMore,
+            child: Text(list.loadingMore ? 'Loading…' : 'Load more'),
+          ),
+        ],
       ),
     );
   }

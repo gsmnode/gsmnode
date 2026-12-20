@@ -35,6 +35,9 @@ class _OrgManagerState extends State<OrgManager> {
   /// Counts loads, so that one overtaken by a newer knows to drop its answer.
   int _seq = 0;
 
+  /// Until a load has succeeded an empty list says nothing.
+  bool _loaded = false;
+
   bool get _isSuperadmin => auth.user?.isSuperadmin ?? false;
   bool get _isManager => auth.user?.isManager ?? false;
   bool get _showCreateOwn =>
@@ -65,6 +68,7 @@ class _OrgManagerState extends State<OrgManager> {
       if (!mounted || seq != _seq) return;
       setState(() {
         _orgs = itemsOf(res, 'organizations');
+        _loaded = true;
         _error = null;
       });
     } catch (e) {
@@ -204,7 +208,7 @@ class _OrgManagerState extends State<OrgManager> {
           else ...[
             if (_editing != null) _renameForm(cg),
             Divider(height: 1, color: cg.borderSubtle),
-            if (_orgs.isEmpty)
+            if (_loaded && _orgs.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
                 child: Text(

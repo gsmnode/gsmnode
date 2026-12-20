@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:phoneapp/main.dart';
+import 'package:phoneapp/screens/calls_screen.dart';
 import 'package:phoneapp/screens/devices_screen.dart';
 import 'package:phoneapp/screens/inbox_screen.dart';
 import 'package:phoneapp/screens/messages_screen.dart';
@@ -17,6 +18,7 @@ import 'package:phoneapp/screens/webhooks_screen.dart';
 import 'package:phoneapp/services/api_client.dart';
 import 'package:phoneapp/services/crypto_service.dart';
 import 'package:phoneapp/theme.dart';
+import 'package:phoneapp/widgets/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response items(List<Map<String, Object?>> rows) => http.Response(
@@ -73,15 +75,120 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
-    answers['status=Failed']!.complete(items([message('failed')]));
+    answers['page=1&per_page=50&status=Failed']!.complete(items([message('failed')]));
     await tester.pump();
     await tester.pump();
-    answers['']!.complete(items([message('any')]));
+    answers['page=1&per_page=50']!.complete(items([message('any')]));
     await tester.pump();
     await tester.pump();
 
     expect(find.text('text-failed'), findsOneWidget);
     expect(find.text('text-any'), findsNothing);
+  });
+
+  /// Serves [total] rows of [path] a page at a time, and records the queries.
+  Future<List<Map<String, String>>> servePages(
+      String path, int total, Map<String, Object?> Function(int) row,
+      {bool Function(Map<String, String>)? fail}) async {
+    final asked = <Map<String, String>>[];
+    await serve((r) async {
+      if (!r.url.path.endsWith(path)) return items([]);
+      final q = r.url.queryParameters;
+      asked.add(q);
+      if (fail?.call(q) ?? false) return http.Response('{"error":"broken"}', 502);
+      final per = int.parse(q['per_page']!);
+      final from = (int.parse(q['page']!) - 1) * per;
+      return http.Response(
+          jsonEncode({
+            'items': [
+              for (var i = from; i < from + per && i < total; i++) row(i),
+            ],
+            'total': total,
+          }),
+          200);
+    });
+    return asked;
+  }
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> toEnd(WidgetTester tester) async {
+    await tester.scrollUntilVisible(find.text('Load more'), 2000,
+        scrollable: find.byType(Scrollable).first, maxScrolls: 100);
+    await settle(tester);
+  }
+
+  testWidgets('older messages load on request, until there are none',
+      (tester) async {
+    final asked = await servePages('/messages', 60, (i) => message('m$i'));
+    await show(tester, const MessagesScreen());
+    await settle(tester);
+    await toEnd(tester);
+    await tester.tap(find.text('Load more'));
+    await settle(tester);
+    await tester.scrollUntilVisible(find.text('text-m59'), 2000,
+        scrollable: find.byType(Scrollable).first, maxScrolls: 100);
+    expect(find.text('Load more'), findsNothing);
+    expect(asked.map((q) => q['page']), ['1', '2']);
+  });
+
+  testWidgets('a page that fails says so by the button, and can be retried',
+      (tester) async {
+    var broken = true;
+    await servePages('/messages', 60, (i) => message('m$i'),
+        fail: (q) => broken && q['page'] == '2');
+    await show(tester, const MessagesScreen());
+    await settle(tester);
+    await toEnd(tester);
+    await tester.tap(find.text('Load more'));
+    await settle(tester);
+    expect(find.text('broken'), findsOneWidget);
+    broken = false;
+    await toEnd(tester);
+    await tester.tap(find.text('Load more'));
+    await settle(tester);
+    expect(find.text('broken'), findsNothing);
+  });
+
+  testWidgets('the inbox tabs and call filter are applied by the server',
+      (tester) async {
+    final inbox = await servePages('/inbox', 60,
+        (i) => {'id': 'i$i', 'phone_number': '+$i', 'message': 'in-$i'});
+    await show(tester, const InboxScreen());
+    await settle(tester);
+    expect(find.text('60'), findsWidgets, reason: 'counts are of the server');
+    inbox.clear();
+    await tester.tap(find.text('SMS'));
+    await settle(tester);
+    expect(inbox.single, {'page': '1', 'per_page': '50', 'type': 'sms'});
+
+    final calls = await servePages('/calls', 1,
+        (i) => {'id': 'c$i', 'phone_number': '+1', 'direction': 'incoming'});
+    await show(tester, const CallsScreen());
+    await settle(tester);
+    calls.clear();
+    await tester.ensureVisible(find.text('Incoming'));
+    await tester.tap(find.text('Incoming'));
+    await settle(tester);
+    expect(calls.single['direction'], 'incoming');
+  });
+
+  testWidgets('a list that failed to load does not claim to be empty',
+      (tester) async {
+    await serve((_) async => http.Response('{"error":"broken"}', 502));
+    for (final screen in const [
+      MessagesScreen(), InboxScreen(), CallsScreen(), DevicesScreen(), WebhooksScreen(), //
+    ]) {
+      await show(tester, screen);
+      await settle(tester);
+      expect(find.text('broken'), findsOneWidget, reason: '$screen');
+      expect(find.byType(EmptyState), findsNothing, reason: '$screen');
+    }
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('encrypted messages appear as they are opened', (tester) async {

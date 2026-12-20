@@ -42,6 +42,9 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
   /// Counts loads, so that one overtaken by a newer knows to drop its answer.
   int _seq = 0;
 
+  /// Until a load has succeeded an empty list says nothing.
+  bool _loaded = false;
+
   @override
   void initState() {
     super.initState();
@@ -62,6 +65,7 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
       if (!mounted || seq != _seq) return;
       setState(() {
         _hooks = itemsOf(res);
+        _loaded = true;
         _error = null;
         _loading = false;
       });
@@ -188,7 +192,7 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
               padding: EdgeInsets.symmetric(vertical: 40),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_hooks.isEmpty)
+          else if (_loaded && _hooks.isEmpty)
             const EmptyState('No webhooks.')
           else
             for (final h in _hooks)

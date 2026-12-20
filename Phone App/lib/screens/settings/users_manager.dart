@@ -35,6 +35,9 @@ class _UsersManagerState extends State<UsersManager> {
   /// Counts loads, so that one overtaken by a newer knows to drop its answer.
   int _seq = 0;
 
+  /// Until a load has succeeded an empty list says nothing.
+  bool _loaded = false;
+
   bool get _isSuperadmin => auth.user?.isSuperadmin ?? false;
   List<String> get _roles =>
       _isSuperadmin ? const ['user', 'admin', 'superadmin'] : const ['user', 'admin'];
@@ -63,6 +66,7 @@ class _UsersManagerState extends State<UsersManager> {
       if (!mounted || seq != _seq) return;
       setState(() {
         _users = itemsOf(results[0], 'users');
+        _loaded = true;
         _orgs = itemsOf(results[1], 'organizations');
         _error = null;
       });
@@ -201,7 +205,7 @@ class _UsersManagerState extends State<UsersManager> {
             ),
           if (_editing != null) _editor(cg),
           Divider(height: 1, color: cg.borderSubtle),
-          if (_users.isEmpty)
+          if (_loaded && _users.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Text(

@@ -136,7 +136,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
               padding: EdgeInsets.symmetric(vertical: 40),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_devices.isEmpty)
+          else if (_devices.isEmpty && _error == null)
             const EmptyState(
               'No devices yet. Register one from the Phone Agent.',
             )

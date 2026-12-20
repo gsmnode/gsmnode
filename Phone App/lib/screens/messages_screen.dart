@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../main.dart';
-import '../services/api_client.dart';
 import '../services/crypto_service.dart';
+import '../services/paged_list.dart';
 import '../theme.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/ui.dart';
@@ -65,63 +65,51 @@ class _MessagesScreenState extends State<MessagesScreen> {
     'call': (Icons.phone_forwarded, 'Voice call'),
   };
 
-  List<_Row> _rows = const [];
-  bool _loading = true;
-  String? _error;
   String _statusFilter = '';
 
-  /// Counts loads, so that one overtaken by a newer — the filter was changed
-  /// while it was under way — knows to drop its answer.
-  int _seq = 0;
+  late final _list = PagedList<_Row>(
+    fetch: (query) => apiClient.get('/messages?$query'
+        '${_statusFilter.isEmpty ? '' : '&status=${Uri.encodeQueryComponent(_statusFilter)}'}'),
+    toRow: _Row.new,
+    onRows: _open,
+  );
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final seq = ++_seq;
-    bool stale() => !mounted || seq != _seq;
-    if (mounted) setState(() => _loading = true);
-    try {
-      final query = _statusFilter.isEmpty
-          ? ''
-          : '?status=${Uri.encodeQueryComponent(_statusFilter)}';
-      final res = await apiClient.get('/messages$query');
-      if (stale()) return;
-      final rows = itemsOf(res).map(_Row.new).toList();
-      setState(() {
-        _rows = rows;
-        _error = null;
-        _loading = false;
-      });
-      unawaited(CryptoService.openEach(
-        rows.where((r) => r.encrypted),
-        (r) async {
-          final (recipients, text) = await r.open();
-          if (stale()) return;
-          setState(() {
-            r.recipients = recipients;
-            r.text = text;
-          });
-        },
-        stopped: stale,
-      ));
-    } catch (e) {
-      if (stale()) return;
-      setState(() {
-        _error = describeError(e);
-        _loading = false;
-      });
-    }
+    _list.load();
   }
 
   @override
-  Widget build(BuildContext context) {
+  void dispose() {
+    _list.dispose();
+    super.dispose();
+  }
+
+  /// Fills in the encrypted rows as they are opened.
+  void _open(List<_Row> rows, bool Function() stale) {
+    unawaited(CryptoService.openEach(
+      rows.where((r) => r.encrypted),
+      (r) async {
+        final (recipients, text) = await r.open();
+        if (stale()) return;
+        setState(() {
+          r.recipients = recipients;
+          r.text = text;
+        });
+      },
+      stopped: stale,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _list, builder: (_, __) => _body(context));
+
+  Widget _body(BuildContext context) {
     final cg = context.cg;
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _list.load,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
         children: [
@@ -143,35 +131,38 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   ],
                   onChanged: (v) {
                     setState(() => _statusFilter = v ?? '');
-                    _load();
+                    _list.restart();
                   },
                 ),
               ),
               IconButton(
                 tooltip: 'Refresh',
-                onPressed: _load,
+                onPressed: _list.load,
                 icon: Icon(Icons.refresh, size: 20, color: cg.textSecondary),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          if (_error != null) ...[
-            MessageBanner(_error!),
+          if (_list.error != null) ...[
+            MessageBanner(_list.error!),
             const SizedBox(height: 12),
           ],
-          if (_loading)
+          if (_list.loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 40),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_rows.isEmpty)
-            const EmptyState('No messages yet. Queue one from Send SMS.')
+          else if (_list.rows.isEmpty && _list.error == null)
+            EmptyState(_statusFilter.isEmpty
+                ? 'No messages yet. Queue one from Send SMS.'
+                : 'No ${_statusFilter.toLowerCase()} messages.')
           else
-            for (final r in _rows)
+            for (final r in _list.rows)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: _messageCard(r),
               ),
+          LoadMore(_list),
         ],
       ),
     );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../main.dart';
 import '../services/api_client.dart';
+import '../services/paged_list.dart';
 import '../theme.dart';
 import '../widgets/ui.dart';
 
@@ -22,24 +23,25 @@ class _CallsScreenState extends State<CallsScreen> {
   String? _error;
   String? _result;
 
-  List<Map<String, dynamic>> _calls = const [];
-  bool _logLoading = true;
-  String? _logError;
   String _filter = 'all'; // all | incoming | outgoing
 
-  /// Counts loads, so that one overtaken by a newer knows to drop its answer.
-  int _seq = 0;
+  late final _log = PagedList<Map<String, dynamic>>(
+    fetch: (query) => apiClient
+        .get('/calls?$query${_filter == 'all' ? '' : '&direction=$_filter'}'),
+    toRow: (call) => call,
+  );
 
   @override
   void initState() {
     super.initState();
     _loadDevices();
-    _loadLog();
+    _log.load();
   }
 
   @override
   void dispose() {
     _phone.dispose();
+    _log.dispose();
     super.dispose();
   }
 
@@ -52,30 +54,6 @@ class _CallsScreenState extends State<CallsScreen> {
       // Non-fatal for the form — "Auto (most recent)" still works.
     }
   }
-
-  Future<void> _loadLog() async {
-    final seq = ++_seq;
-    if (mounted) setState(() => _logLoading = true);
-    try {
-      final res = await apiClient.get('/calls');
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _calls = itemsOf(res);
-        _logError = null;
-        _logLoading = false;
-      });
-    } catch (e) {
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _logError = describeError(e);
-        _logLoading = false;
-      });
-    }
-  }
-
-  List<Map<String, dynamic>> get _visibleCalls => _filter == 'all'
-      ? _calls
-      : _calls.where((c) => c['direction'] == _filter).toList();
 
   Future<void> _makeCall() async {
     setState(() {
@@ -116,10 +94,13 @@ class _CallsScreenState extends State<CallsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _log, builder: (_, __) => _body(context));
+
+  Widget _body(BuildContext context) {
     final cg = context.cg;
     return RefreshIndicator(
-      onRefresh: _loadLog,
+      onRefresh: _log.load,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
         children: [
@@ -230,36 +211,41 @@ class _CallsScreenState extends State<CallsScreen> {
                       ('incoming', 'Incoming'),
                       ('outgoing', 'Outgoing'),
                     ],
-                    onChanged: (f) => setState(() => _filter = f),
+                    onChanged: (f) {
+                      if (f == _filter) return;
+                      setState(() => _filter = f);
+                      _log.restart();
+                    },
                   ),
                 ),
               ),
               IconButton(
                 tooltip: 'Refresh',
-                onPressed: _loadLog,
+                onPressed: _log.load,
                 icon: Icon(Icons.refresh, size: 20, color: cg.textSecondary),
               ),
             ],
           ),
           const SizedBox(height: 12),
 
-          if (_logError != null) ...[
-            MessageBanner(_logError!),
+          if (_log.error != null) ...[
+            MessageBanner(_log.error!),
             const SizedBox(height: 12),
           ],
-          if (_logLoading)
+          if (_log.loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_visibleCalls.isEmpty)
+          else if (_log.rows.isEmpty && _log.error == null)
             const EmptyState('No calls logged yet.')
           else
-            for (final c in _visibleCalls)
+            for (final c in _log.rows)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: _callTile(c),
               ),
+          LoadMore(_log),
         ],
       ),
     );
