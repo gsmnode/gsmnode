@@ -71,7 +71,7 @@ onMounted(load);
           <tr v-if="loading">
             <td colspan="4" class="border-t border-subtle px-5 py-10 text-center text-sm text-muted">Loading…</td>
           </tr>
-          <tr v-else-if="!messages.length">
+          <tr v-else-if="!messages.length && !error">
             <td colspan="4" class="border-t border-subtle px-5 py-10 text-center text-sm text-muted">
               <template v-if="statusFilter">No {{ statusFilter.toLowerCase() }} messages.</template>
               <template v-else>No messages yet. Send your first with a POST to <span class="rounded-xs bg-sunken px-1.5 py-0.5 font-mono text-xs text-secondary">/api/messages</span>.</template>

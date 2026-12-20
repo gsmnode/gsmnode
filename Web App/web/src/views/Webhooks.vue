@@ -6,6 +6,7 @@ import PageHeader from "../components/PageHeader.vue";
 
 const hooks = ref([]);
 const loading = ref(true);
+const loaded = ref(false); // until then an empty list says nothing
 const error = ref("");
 
 const event = ref("sms:received");
@@ -31,6 +32,7 @@ async function load() {
   try {
     const res = await api.get("/webhooks");
     hooks.value = res.items || [];
+    loaded.value = true;
   } catch (e) {
     error.value = e.message;
   } finally {
@@ -112,7 +114,7 @@ onMounted(load);
           <tr v-if="loading">
             <td colspan="3" class="border-t border-subtle px-5 py-10 text-center text-sm text-muted">Loading…</td>
           </tr>
-          <tr v-else-if="!hooks.length">
+          <tr v-else-if="loaded && !hooks.length">
             <td colspan="3" class="border-t border-subtle px-5 py-10 text-center text-sm text-muted">No webhooks.</td>
           </tr>
           <tr v-for="h in hooks" :key="h.id" class="transition-colors hover:bg-sunken">

@@ -12,6 +12,7 @@ const isSuperadmin = computed(() => me.value.role === "superadmin");
 
 const users = ref([]);
 const orgs = ref([]);
+const loaded = ref(false); // until then an empty list says nothing
 const error = ref("");
 const busy = ref(false);
 const editing = ref(null); // user id being edited, or "new"
@@ -24,6 +25,7 @@ async function load() {
     const [u, o] = await Promise.all([api.get("/users"), api.get("/orgs")]);
     users.value = u.users || [];
     orgs.value = o.organizations || [];
+    loaded.value = true;
     error.value = "";
   } catch (e) {
     error.value = e.message;
@@ -163,9 +165,9 @@ const roleClass = (r) =>
       </div>
     </div>
 
-    <p v-if="!users.length" class="px-5 py-6 text-center text-sm text-muted">No users yet.</p>
+    <p v-if="loaded && !users.length" class="px-5 py-6 text-center text-sm text-muted">No users yet.</p>
 
-    <div v-else class="overflow-x-auto">
+    <div v-else-if="users.length" class="overflow-x-auto">
       <table class="w-full text-left text-sm">
         <thead>
           <tr class="gn-eyebrow">

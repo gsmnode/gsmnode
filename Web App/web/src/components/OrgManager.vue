@@ -18,6 +18,7 @@ const hasOrg = computed(() => !!user.value.organization);
 const showCreateOwn = computed(() => !isSuperadmin.value && !hasOrg.value);
 
 const orgs = ref([]);
+const loaded = ref(false); // until then an empty list says nothing
 const error = ref("");
 const busy = ref(false);
 const editing = ref(null); // org id, or "new"
@@ -33,6 +34,7 @@ async function load() {
   try {
     const out = await api.get("/orgs");
     orgs.value = out.organizations || [];
+    loaded.value = true;
     error.value = "";
   } catch (e) {
     error.value = e.message;
@@ -160,9 +162,9 @@ async function remove(o) {
         </div>
       </div>
 
-      <p v-if="!orgs.length" class="px-5 py-6 text-center text-sm text-muted">No organizations yet.</p>
+      <p v-if="loaded && !orgs.length" class="px-5 py-6 text-center text-sm text-muted">No organizations yet.</p>
 
-      <div v-else class="overflow-x-auto">
+      <div v-else-if="orgs.length" class="overflow-x-auto">
         <table class="w-full text-left text-sm">
           <thead>
             <tr class="gn-eyebrow">

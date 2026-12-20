@@ -144,7 +144,7 @@ function duration(secs) {
 
       <div v-if="logLoading" class="text-sm text-muted">Loading…</div>
       <div
-        v-else-if="!calls.length"
+        v-else-if="!calls.length && !logError"
         class="rounded-lg border border-dashed border-strong p-10 text-center text-sm text-muted"
       >
         No calls logged yet.

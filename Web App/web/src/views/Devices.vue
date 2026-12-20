@@ -90,7 +90,7 @@ onUnmounted(() => clearInterval(timer));
           <tr v-if="loading">
             <td colspan="7" class="border-t border-subtle px-5 py-10 text-center text-sm text-muted">Loading…</td>
           </tr>
-          <tr v-else-if="!devices.length">
+          <tr v-else-if="!devices.length && !error">
             <td colspan="7" class="border-t border-subtle px-5 py-10 text-center text-sm text-muted">
               No devices yet. Register one from the phone app.
             </td>

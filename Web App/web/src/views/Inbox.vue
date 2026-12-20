@@ -118,7 +118,7 @@ onMounted(refresh);
 
     <div v-if="loading" class="text-sm text-muted">Loading…</div>
     <div
-      v-else-if="!items.length"
+      v-else-if="!items.length && !error"
       class="rounded-lg border border-dashed border-strong p-10 text-center text-sm text-muted"
     >
       No {{ tab === 'all' ? '' : tab }} messages yet.
