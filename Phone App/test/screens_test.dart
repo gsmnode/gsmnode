@@ -177,6 +177,18 @@ void main() {
     expect(calls.single['direction'], 'incoming');
   });
 
+  testWidgets('an empty inbox tab is named as on its chip', (tester) async {
+    await servePages('/inbox', 0, (_) => {});
+    await show(tester, const InboxScreen());
+    await settle(tester);
+    expect(find.text('No messages yet.'), findsOneWidget);
+    for (final label in ['SMS', 'Data SMS', 'MMS']) {
+      await tester.tap(find.text(label));
+      await settle(tester);
+      expect(find.text('No $label messages yet.'), findsOneWidget);
+    }
+  });
+
   testWidgets('a list that failed to load does not claim to be empty',
       (tester) async {
     await serve((_) async => http.Response('{"error":"broken"}', 502));

@@ -121,7 +121,7 @@ onMounted(refresh);
       v-else-if="!items.length && !error"
       class="rounded-lg border border-dashed border-strong p-10 text-center text-sm text-muted"
     >
-      No {{ tab === 'all' ? '' : tab }} messages yet.
+      No {{ tab === 'all' ? '' : tabs.find((t) => t.id === tab).label }} messages yet.
     </div>
     <div v-else class="space-y-3">
       <div

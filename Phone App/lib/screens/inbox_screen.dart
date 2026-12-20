@@ -47,7 +47,12 @@ class _Row {
 }
 
 class _InboxScreenState extends State<InboxScreen> {
-  static const _tabs = ['all', 'sms', 'data', 'mms'];
+  static const _tabs = {
+    'all': 'All',
+    'sms': 'SMS',
+    'data': 'Data SMS',
+    'mms': 'MMS',
+  };
   String _tab = 'all';
 
   /// How many of each the server has, once known.
@@ -81,7 +86,7 @@ class _InboxScreenState extends State<InboxScreen> {
 
   /// Reloads the open tab, and the counts on the others (one row each will do).
   Future<void> _refresh() {
-    for (final tab in _tabs) {
+    for (final tab in _tabs.keys) {
       if (tab != _tab) {
         unawaited(_fetch(tab, 'page=1&per_page=1')
             .then<void>((_) {}, onError: (_) {}));
@@ -154,13 +159,13 @@ class _InboxScreenState extends State<InboxScreen> {
               _list.restart();
             },
             options: [
-              FilterChipOption('all', 'All',
+              FilterChipOption('all', _tabs['all']!,
                   icon: Icons.chat_bubble_outline, count: _counts['all']),
-              FilterChipOption('sms', 'SMS',
+              FilterChipOption('sms', _tabs['sms']!,
                   icon: Icons.chat_bubble_outline, count: _counts['sms']),
-              FilterChipOption('data', 'Data SMS',
+              FilterChipOption('data', _tabs['data']!,
                   icon: Icons.data_object, count: _counts['data']),
-              FilterChipOption('mms', 'MMS',
+              FilterChipOption('mms', _tabs['mms']!,
                   icon: Icons.image_outlined, count: _counts['mms']),
             ],
           ),
@@ -175,7 +180,7 @@ class _InboxScreenState extends State<InboxScreen> {
               child: Center(child: CircularProgressIndicator()),
             )
           else if (_list.rows.isEmpty && _list.error == null)
-            EmptyState('No ${_tab == 'all' ? '' : '$_tab '}messages yet.')
+            EmptyState('No ${_tab == 'all' ? '' : '${_tabs[_tab]} '}messages yet.')
           else
             for (final r in _list.rows)
               Padding(
