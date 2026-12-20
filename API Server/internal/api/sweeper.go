@@ -8,6 +8,10 @@ import (
 	"smsgateway/apiserver/internal/pb"
 )
 
+// expiredReason is the error recorded on a message the sweeper gave up on. It
+// tells an expiry apart from a failure the phone reported (supersededReport).
+const expiredReason = "expired: no device processed the message within the timeout"
+
 // sweepInterval is how often stale messages are checked.
 const sweepInterval = 30 * time.Second
 
@@ -37,8 +41,11 @@ func (s *Server) StartExpiryWorker(ctx context.Context) {
 func (s *Server) expireStaleMessages(ctx context.Context) {
 	now := time.Now().UTC()
 	cutoff := pbTime(now.Add(-s.cfg.MessageTTL))
+	// Scheduled messages that are not overdue are left out of the query, not just
+	// skipped below: only one page is read, and enough of them would fill it and
+	// keep messages that did expire from ever being reached.
 	filter := `(status = "` + statusPending + `" || status = "` + statusProcessed +
-		`") && updated < "` + cutoff + `"`
+		`") && updated < "` + cutoff + `" && ` + dueFilter(now.Add(-s.cfg.MessageTTL))
 
 	res, err := s.pb.List(ctx, colMessages, pb.ListOptions{Filter: filter, PerPage: 200})
 	if err != nil {
@@ -56,10 +63,9 @@ func (s *Server) expireStaleMessages(ctx context.Context) {
 			continue
 		}
 		id := asString(rec["id"])
-		const reason = "expired: no device processed the message within the timeout"
 		if _, err := s.pb.Update(ctx, colMessages, id, pb.Record{
 			"status": statusFailed,
-			"error":  reason,
+			"error":  expiredReason,
 		}); err != nil {
 			log.Printf("expire message %s: %v", id, err)
 			continue
@@ -69,7 +75,7 @@ func (s *Server) expireStaleMessages(ctx context.Context) {
 			"message_id": id,
 			"type":       asString(rec["type"]),
 			"status":     statusFailed,
-			"error":      reason,
+			"error":      expiredReason,
 		})
 	}
 	if expired > 0 {

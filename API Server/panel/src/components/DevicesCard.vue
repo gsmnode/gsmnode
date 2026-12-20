@@ -7,25 +7,31 @@ import { request, isManager, isSuperadmin } from "../api";
 // organization's, a plain user their own — and the same ladder decides what may
 // be renamed or removed. The UI mirrors those limits; the server enforces them.
 const devices = ref(null);
-const error = ref("");
+const error = ref(""); // a rename or removal that failed
+const loadError = ref("");
 const busy = ref(false);
 const filter = ref("");
 const editing = ref(null); // device id being renamed
 const draftName = ref("");
 
 let timer = null;
+// Only the latest load may write its result: an older one answering late would
+// undo a rename or bring back a device that has just been removed.
+let run = 0;
 
 async function load({ quiet = false } = {}) {
   // Don't pull the rug out from under an open rename.
   if (quiet && editing.value) return;
+  const mine = ++run;
   try {
     const out = await request("/api/devices?scope=all");
+    if (mine !== run) return;
     devices.value = out.items || [];
-    if (!quiet) error.value = "";
+    loadError.value = "";
   } catch (e) {
-    if (!quiet) {
+    if (!quiet && mine === run) {
       devices.value = null;
-      error.value = e.message || "unreachable";
+      loadError.value = e.message || "unreachable";
     }
   }
 }
@@ -153,17 +159,19 @@ function sims(device) {
       </div>
     </div>
 
-    <p v-if="error" class="border-b border-subtle px-5 py-3 text-xs text-danger">{{ error }}</p>
+    <p v-if="error || loadError" class="border-b border-subtle px-5 py-3 text-xs text-danger">
+      {{ error || loadError }}
+    </p>
 
-    <p v-if="devices === null && !error" class="px-5 py-6 text-center text-sm text-muted">
+    <p v-if="devices === null && !loadError" class="px-5 py-6 text-center text-sm text-muted">
       checking…
     </p>
 
-    <p v-else-if="!rows.length" class="px-5 py-6 text-center text-sm text-muted">
+    <p v-else-if="devices && !rows.length" class="px-5 py-6 text-center text-sm text-muted">
       {{ filter ? "No device matches that filter." : "No devices registered yet." }}
     </p>
 
-    <table v-else class="w-full text-left text-sm">
+    <table v-else-if="devices" class="w-full text-left text-sm">
       <thead>
         <tr class="gn-eyebrow">
           <th class="px-5 py-2.5 font-medium">Device</th>

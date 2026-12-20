@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"smsgateway/apiserver/internal/pb"
@@ -40,15 +41,25 @@ func caller(r *http.Request) *callerIdentity {
 	return nil
 }
 
+// tokenRejected reports whether a status from PocketBase's auth-refresh is a
+// verdict on the token. Rate limiting and server errors say nothing about it,
+// and passing them on as a 401 would sign every client out during an outage.
+func tokenRejected(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusTooManyRequests
+}
+
 // identify resolves the caller's id/email/name/role from their PocketBase token
 // by asking PocketBase to refresh it. A non-200 status means the token is
-// invalid or expired.
+// invalid or expired; a PocketBase that could not answer is an error.
 func (s *Server) identify(ctx context.Context, token string) (*callerIdentity, int, error) {
 	res, status, err := s.pb.AuthRefresh(ctx, colUsers, token)
 	if err != nil {
 		return nil, 0, err
 	}
 	if status != http.StatusOK || res == nil {
+		if !tokenRejected(status) {
+			return nil, 0, fmt.Errorf("auth refresh: HTTP %d", status)
+		}
 		return nil, status, nil
 	}
 	rec := res.Record
@@ -222,6 +233,9 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, status, err := s.pb.AuthRefresh(r.Context(), colUsers, token)
+	if err == nil && status != http.StatusOK && !tokenRejected(status) {
+		err = fmt.Errorf("auth refresh: HTTP %d", status)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "cannot reach PocketBase", "detail": err.Error()})
 		return

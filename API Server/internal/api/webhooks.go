@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -131,7 +132,8 @@ func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 
 // dispatchWebhooks delivers an event to every matching webhook for the owner.
 // Delivery is best-effort and runs in the background so it never blocks the
-// device/client request.
+// device/client request. Each webhook is delivered on its own, so receivers that
+// are down and run into the timeout do not hold up the ones that are not.
 func (s *Server) dispatchWebhooks(owner, deviceID, event string, payload map[string]any) {
 	if owner == "" {
 		return
@@ -162,7 +164,7 @@ func (s *Server) dispatchWebhooks(owner, deviceID, event string, payload map[str
 			if dev := asString(hook["device"]); dev != "" && dev != deviceID {
 				continue
 			}
-			deliverWebhook(ctx, asString(hook["url"]), asString(hook["secret"]), raw)
+			go deliverWebhook(context.Background(), asString(hook["url"]), asString(hook["secret"]), raw)
 		}
 	}()
 }
@@ -197,7 +199,7 @@ func redactURL(raw string) string {
 func deliverWebhook(ctx context.Context, rawURL, secret string, body []byte) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
-		log.Printf("webhook build request %s: %v", redactURL(rawURL), err)
+		log.Printf("webhook build request %s: invalid url", redactURL(rawURL))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -211,6 +213,11 @@ func deliverWebhook(ctx context.Context, rawURL, secret string, body []byte) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		// A *url.Error prints the whole URL in front of the cause.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		log.Printf("webhook delivery to %s failed: %v", redactURL(rawURL), err)
 		return
 	}

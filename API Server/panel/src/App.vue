@@ -15,12 +15,21 @@ import PluginsCard from "./components/PluginsCard.vue";
 import EndpointTable from "./components/EndpointTable.vue";
 
 const booting = ref(true);
+const bootError = ref("");
 const section = ref("overview");
 
-onMounted(async () => {
-  await restore(); // re-validate a token kept from a previous visit
-  booting.value = false;
-});
+async function boot() {
+  booting.value = true;
+  bootError.value = "";
+  try {
+    await restore(); // re-validate a token kept from a previous visit
+  } catch (e) {
+    bootError.value = e.message;
+  } finally {
+    booting.value = false;
+  }
+}
+onMounted(boot);
 
 // Sections are gated by role: user management needs a manager, PocketBase and
 // Web App settings need a superadmin. The server enforces the same rules — this
@@ -170,6 +179,12 @@ const mobileApi = [
 
     <!-- Unauthenticated: the login gate is the whole console. -->
     <LoginView v-else-if="!token" />
+
+    <!-- Signed in, but the server couldn't say as whom. -->
+    <div v-else-if="!me" class="py-16 text-center">
+      <p class="mb-3 text-sm text-danger">Could not load your account: {{ bootError }}</p>
+      <button class="gn-btn-sec gn-btn-sm" @click="boot">Try again</button>
+    </div>
 
     <template v-else>
       <!-- Section nav -->

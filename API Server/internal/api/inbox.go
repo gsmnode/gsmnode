@@ -112,8 +112,7 @@ func (s *Server) handleReceiveSMS(w http.ResponseWriter, r *http.Request) {
 	device := deviceFromCtx(r.Context())
 
 	var req receiveSMSRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeMediaJSON(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.PhoneNumber) == "" {

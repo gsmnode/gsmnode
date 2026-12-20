@@ -120,7 +120,7 @@ func (c *Client) authenticate(ctx context.Context) (string, error) {
 		c.mu.Unlock()
 		return tok, nil
 	}
-	email, pass := c.adminEmail, c.adminPass
+	base, email, pass := c.baseURL, c.adminEmail, c.adminPass
 	c.mu.Unlock()
 
 	body := map[string]string{"identity": email, "password": pass}
@@ -131,12 +131,54 @@ func (c *Client) authenticate(ctx context.Context) (string, error) {
 	}
 
 	c.mu.Lock()
-	c.token = res.Token
-	// PocketBase superuser tokens are long-lived; refresh conservatively.
-	c.tokenExp = time.Now().Add(10 * time.Minute)
-	tok := c.token
-	c.mu.Unlock()
-	return tok, nil
+	defer c.mu.Unlock()
+	// Only cache the token if the client was not retargeted while we waited.
+	if c.baseURL == base && c.adminEmail == email && c.adminPass == pass {
+		c.token = res.Token
+		// PocketBase superuser tokens are long-lived; refresh conservatively.
+		c.tokenExp = time.Now().Add(10 * time.Minute)
+	}
+	return res.Token, nil
+}
+
+// staleToken reports whether a status means PocketBase no longer accepts our
+// superuser token. A superuser is never refused on permissions, but PocketBase
+// treats an invalid token as no token at all, so the record endpoints (whose
+// rules are superuser-only) answer 403 where the admin endpoints answer 401.
+func staleToken(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
+}
+
+// dropToken forgets the cached superuser token if it is still the given one, so
+// a request that failed on an old token cannot discard a newer one.
+func (c *Client) dropToken(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token == token {
+		c.token = ""
+		c.tokenExp = time.Time{}
+	}
+}
+
+// doAuthed is do with the superuser token, retried once with a fresh token when
+// PocketBase refuses the cached one. Restarting PocketBase invalidates it (its
+// entrypoint re-upserts the superuser), and without the retry every call would
+// fail until the cache expired. A refused request was never executed, so
+// repeating a write is safe.
+func (c *Client) doAuthed(ctx context.Context, method, path string, body, out any) error {
+	token, err := c.authenticate(ctx)
+	if err != nil {
+		return err
+	}
+	err = c.do(ctx, method, path, token, body, out)
+	if ae, ok := err.(*APIError); !ok || !staleToken(ae.Status) {
+		return err
+	}
+	c.dropToken(token)
+	if token, err = c.authenticate(ctx); err != nil {
+		return err
+	}
+	return c.do(ctx, method, path, token, body, out)
 }
 
 // Authenticate eagerly obtains a superuser token, surfacing bad credentials or
@@ -220,13 +262,9 @@ func SuperuserAuth(ctx context.Context, client *http.Client, baseURL, email, pas
 
 // Create inserts a record into a collection.
 func (c *Client) Create(ctx context.Context, collection string, data any) (Record, error) {
-	token, err := c.authenticate(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var out Record
 	path := "/api/collections/" + url.PathEscape(collection) + "/records"
-	if err := c.do(ctx, http.MethodPost, path, token, data, &out); err != nil {
+	if err := c.doAuthed(ctx, http.MethodPost, path, data, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -234,13 +272,9 @@ func (c *Client) Create(ctx context.Context, collection string, data any) (Recor
 
 // Update patches a record.
 func (c *Client) Update(ctx context.Context, collection, id string, data any) (Record, error) {
-	token, err := c.authenticate(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var out Record
 	path := "/api/collections/" + url.PathEscape(collection) + "/records/" + url.PathEscape(id)
-	if err := c.do(ctx, http.MethodPatch, path, token, data, &out); err != nil {
+	if err := c.doAuthed(ctx, http.MethodPatch, path, data, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -248,23 +282,15 @@ func (c *Client) Update(ctx context.Context, collection, id string, data any) (R
 
 // Delete removes a record.
 func (c *Client) Delete(ctx context.Context, collection, id string) error {
-	token, err := c.authenticate(ctx)
-	if err != nil {
-		return err
-	}
 	path := "/api/collections/" + url.PathEscape(collection) + "/records/" + url.PathEscape(id)
-	return c.do(ctx, http.MethodDelete, path, token, nil, nil)
+	return c.doAuthed(ctx, http.MethodDelete, path, nil, nil)
 }
 
 // GetOne fetches a single record by id.
 func (c *Client) GetOne(ctx context.Context, collection, id string) (Record, error) {
-	token, err := c.authenticate(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var out Record
 	path := "/api/collections/" + url.PathEscape(collection) + "/records/" + url.PathEscape(id)
-	if err := c.do(ctx, http.MethodGet, path, token, nil, &out); err != nil {
+	if err := c.doAuthed(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -281,10 +307,6 @@ type ListOptions struct {
 
 // List queries records with optional filter/sort/pagination.
 func (c *Client) List(ctx context.Context, collection string, opt ListOptions) (*ListResult, error) {
-	token, err := c.authenticate(ctx)
-	if err != nil {
-		return nil, err
-	}
 	q := url.Values{}
 	if opt.Filter != "" {
 		q.Set("filter", opt.Filter)
@@ -303,7 +325,7 @@ func (c *Client) List(ctx context.Context, collection string, opt ListOptions) (
 	}
 	path := "/api/collections/" + url.PathEscape(collection) + "/records?" + q.Encode()
 	var out ListResult
-	if err := c.do(ctx, http.MethodGet, path, token, nil, &out); err != nil {
+	if err := c.doAuthed(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -324,53 +346,17 @@ func (c *Client) FindFirst(ctx context.Context, collection, filter, sort string)
 // Raw performs an authenticated request against PocketBase and returns the raw
 // response body and HTTP status. Unlike do, a non-2xx status is not an error —
 // the caller inspects the status itself. Used by the bootstrap package, which
-// reconciles collections and tolerates the expected 4xx (e.g. a duplicate). On a
-// 401 it drops the cached token, re-authenticates once, and retries.
+// reconciles collections and tolerates the expected 4xx (e.g. a duplicate). A
+// refused superuser token is refreshed once, as in doAuthed.
 func (c *Client) Raw(ctx context.Context, method, path string, payload any) ([]byte, int, error) {
-	raw, status, err := c.rawAttempt(ctx, method, path, payload)
+	if payload == nil {
+		return c.sendAuthed(ctx, method, path, "", nil)
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 0, err
 	}
-	if status == http.StatusUnauthorized {
-		c.mu.Lock()
-		c.token = ""
-		c.tokenExp = time.Time{}
-		c.mu.Unlock()
-		return c.rawAttempt(ctx, method, path, payload)
-	}
-	return raw, status, nil
-}
-
-func (c *Client) rawAttempt(ctx context.Context, method, path string, payload any) ([]byte, int, error) {
-	token, err := c.authenticate(ctx)
-	if err != nil {
-		return nil, 0, err
-	}
-	var reader io.Reader
-	if payload != nil {
-		b, err := json.Marshal(payload)
-		if err != nil {
-			return nil, 0, err
-		}
-		reader = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, c.url()+path, reader)
-	if err != nil {
-		return nil, 0, err
-	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token != "" {
-		req.Header.Set("Authorization", token)
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	return raw, resp.StatusCode, nil
+	return c.sendAuthed(ctx, method, path, "application/json", body)
 }
 
 // do performs an HTTP request against PocketBase and decodes the JSON response.

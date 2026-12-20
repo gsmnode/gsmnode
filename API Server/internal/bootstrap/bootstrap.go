@@ -365,7 +365,7 @@ func ensureSuperAdmin(ctx context.Context, client *pb.Client, opts Options) erro
 		coll = "users"
 	}
 
-	filter := url.QueryEscape(fmt.Sprintf("email='%s'", opts.SuperAdminEmail))
+	filter := url.QueryEscape("email=" + pb.Quote(opts.SuperAdminEmail))
 	raw, status, err := client.Raw(ctx, http.MethodGet,
 		"/api/collections/"+coll+"/records?perPage=1&filter="+filter, nil)
 	if err != nil {
@@ -424,17 +424,12 @@ type storageSettings struct {
 	ForcePathStyle bool   `json:"forcePathStyle"`
 }
 
-// sameExceptSecret compares everything a read of the settings can be trusted
-// on. PocketBase masks the stored secret, so a rotation of the secret alone is
-// invisible from here — changing any other PB_S3_* value forces the write, and
-// so does editing it in the admin UI.
-func (s storageSettings) sameExceptSecret(other storageSettings) bool {
-	s.Secret, other.Secret = "", ""
-	return s == other
-}
-
 // ensureFileStorage points PocketBase's record-file storage at the configured
 // bucket, and does nothing at all when no bucket was asked for.
+//
+// The settings are written on every boot rather than compared first: PocketBase
+// masks the stored secret when read, so a secret rotated on its own would look
+// unchanged and every upload would go on being signed with the old one.
 //
 // It never turns S3 *off*: files already written to a bucket are only reachable
 // while PocketBase is still pointed at it, so going back to the plain compose
@@ -454,35 +449,17 @@ func ensureFileStorage(ctx context.Context, client *pb.Client, opts *S3Options) 
 		ForcePathStyle: opts.ForcePathStyle,
 	}
 
-	raw, status, err := client.Raw(ctx, http.MethodGet, "/api/settings", nil)
+	// Only the s3 block is sent: everything else in the settings — mail,
+	// backups, rate limits — belongs to whoever set it.
+	raw, status, err := client.Raw(ctx, http.MethodPatch, "/api/settings",
+		map[string]any{"s3": want})
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return fmt.Errorf("read settings: status %d: %s", status, raw)
+		return fmt.Errorf("apply settings: status %d: %s", status, raw)
 	}
-	var current struct {
-		S3 storageSettings `json:"s3"`
-	}
-	if err := json.Unmarshal(raw, &current); err != nil {
-		return err
-	}
-
-	if current.S3.sameExceptSecret(want) {
-		log.Printf("bootstrap: • file storage already on S3 (%s)", want.Bucket)
-	} else {
-		// Only the s3 block is sent: everything else in the settings — mail,
-		// backups, rate limits — belongs to whoever set it.
-		raw, status, err = client.Raw(ctx, http.MethodPatch, "/api/settings",
-			map[string]any{"s3": want})
-		if err != nil {
-			return err
-		}
-		if status < 200 || status >= 300 {
-			return fmt.Errorf("apply settings: status %d: %s", status, raw)
-		}
-		log.Printf("bootstrap: ✓ file storage → S3 (%s at %s)", want.Bucket, want.Endpoint)
-	}
+	log.Printf("bootstrap: ✓ file storage → S3 (%s at %s)", want.Bucket, want.Endpoint)
 
 	testFileStorage(ctx, client)
 	return nil

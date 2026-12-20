@@ -103,7 +103,7 @@ func (s *Server) resolveIntegration(ctx context.Context, who *callerIdentity, na
 
 	var oStored integrationStored
 	if who.OrgID != "" {
-		oStored, _ = s.orgIntegration(ctx, who.OrgID, name)
+		oStored, _, _ = s.orgIntegration(ctx, who.OrgID, name)
 	}
 	uStored := decodeIntegration(userRaw, name)
 
@@ -232,29 +232,31 @@ func decodeIntegration(raw json.RawMessage, name string) integrationStored {
 }
 
 // orgIntegration reads an organization's stored settings for one plugin, and the
-// org's raw blob, via the service account. Best effort: zero values on any miss.
-func (s *Server) orgIntegration(ctx context.Context, orgID, name string) (integrationStored, json.RawMessage) {
+// org's raw blob, via the service account. Views may treat an error as "nothing
+// stored"; a writer must not, or it would save over settings it failed to read.
+func (s *Server) orgIntegration(ctx context.Context, orgID, name string) (integrationStored, json.RawMessage, error) {
 	if orgID == "" || !s.pb.Configured() {
-		return integrationStored{}, nil
+		return integrationStored{}, nil, nil
 	}
 	rec, err := s.pb.GetOne(ctx, colOrgs, orgID)
 	if err != nil {
-		return integrationStored{}, nil
+		return integrationStored{}, nil, err
 	}
 	raw := rawJSON(rec["pluginSettings"])
-	return decodeIntegration(raw, name), raw
+	return decodeIntegration(raw, name), raw, nil
 }
 
-// userPluginSettings reads a user's raw pluginSettings blob. Best effort: nil on miss.
-func (s *Server) userPluginSettings(ctx context.Context, id string) json.RawMessage {
+// userPluginSettings reads a user's raw pluginSettings blob. The same caution
+// about errors applies as for orgIntegration.
+func (s *Server) userPluginSettings(ctx context.Context, id string) (json.RawMessage, error) {
 	if id == "" || !s.pb.Configured() {
-		return nil
+		return nil, nil
 	}
 	rec, err := s.pb.GetOne(ctx, colUsers, id)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return rawJSON(rec["pluginSettings"])
+	return rawJSON(rec["pluginSettings"]), nil
 }
 
 // rawJSON re-marshals a decoded PocketBase field back to JSON bytes (nil for a
@@ -366,7 +368,7 @@ func (s *Server) handleListIntegrations(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
 	}
-	userRaw := s.userPluginSettings(r.Context(), who.ID)
+	userRaw, _ := s.userPluginSettings(r.Context(), who.ID)
 
 	out := []map[string]any{}
 	for _, name := range s.plugins.UserConfigurableNames() {
@@ -392,7 +394,7 @@ func (s *Server) handleGetIntegration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	userRaw := s.userPluginSettings(r.Context(), who.ID)
+	userRaw, _ := s.userPluginSettings(r.Context(), who.ID)
 	res := s.resolveIntegration(r.Context(), who, name, spec, userRaw)
 	writeJSON(w, http.StatusOK, integrationView(who, res))
 }
@@ -424,7 +426,16 @@ func (s *Server) handlePutIntegration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userRaw := s.userPluginSettings(r.Context(), who.ID)
+	userRaw, err := s.userPluginSettings(r.Context(), who.ID)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	_, orgRaw, err := s.orgIntegration(r.Context(), who.OrgID, name)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
 	res := s.resolveIntegration(r.Context(), who, name, spec, userRaw)
 
 	editable := "user"
@@ -462,7 +473,6 @@ func (s *Server) handlePutIntegration(w http.ResponseWriter, r *http.Request) {
 
 	// Persist the organization layer (admins) via the service account.
 	if editable == "org" {
-		_, orgRaw := s.orgIntegration(r.Context(), who.OrgID, name)
 		newDoc := mergeIntegration(orgRaw, name, func(st *integrationStored) {
 			st.Config = newOwn
 			if body.Enabled != nil {
@@ -494,7 +504,7 @@ func (s *Server) handlePutIntegration(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	fresh := s.userPluginSettings(r.Context(), who.ID)
+	fresh, _ := s.userPluginSettings(r.Context(), who.ID)
 	res2 := s.resolveIntegration(r.Context(), who, name, spec, fresh)
 	writeJSON(w, http.StatusOK, integrationView(who, res2))
 }
@@ -512,7 +522,7 @@ func (s *Server) handleIntegrationHealth(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	userRaw := s.userPluginSettings(r.Context(), who.ID)
+	userRaw, _ := s.userPluginSettings(r.Context(), who.ID)
 	res := s.resolveIntegration(r.Context(), who, name, spec, userRaw)
 
 	down := func(detail string) {

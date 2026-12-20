@@ -2,6 +2,7 @@ package emailtosms
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strconv"
 	"time"
@@ -122,6 +123,17 @@ func (p *Plugin) pollMailbox(ctx context.Context, t IMAPTarget) error {
 	}
 	defer func() { _ = c.Logout().Wait() }()
 
+	return pollInbox(ctx, c, t.OwnerID, mailbox, domain)
+}
+
+// pollInbox does the work of one poll over a logged-in connection.
+//
+// The mailbox is a person's own, full of mail that has nothing to do with SMS.
+// So envelopes are read first and only the bodies of messages addressed to the
+// gateway are downloaded, with PEEK, because an ordinary body fetch marks the
+// message as read — both for mail the user has not seen and for mail whose SMS
+// could not be queued and has to be found again by the next poll.
+func pollInbox(ctx context.Context, c *imapclient.Client, ownerID, mailbox, domain string) error {
 	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
 		return err
 	}
@@ -135,37 +147,51 @@ func (p *Plugin) pollMailbox(ctx context.Context, t IMAPTarget) error {
 	if len(nums) == 0 {
 		return nil
 	}
-
-	seqSet := imap.SeqSetNum(nums...)
-	fetchOpts := &imap.FetchOptions{
-		Envelope:    true,
-		BodySection: []*imap.FetchItemBodySection{{}},
-	}
-	msgs, err := c.Fetch(seqSet, fetchOpts).Collect()
+	envelopes, err := c.Fetch(imap.SeqSetNum(nums...), &imap.FetchOptions{Envelope: true}).Collect()
 	if err != nil {
 		return err
 	}
 
-	var processed []uint32
-	for _, m := range msgs {
-		phone := recipientFromEnvelope(m.Envelope, domain)
-		text := ""
-		for _, body := range m.BodySection {
-			text = parseBody(body.Bytes)
-			break
-		}
-		if phone == "" || text == "" {
+	var firstErr error
+	for _, env := range envelopes {
+		phone := recipientFromEnvelope(env.Envelope, domain)
+		if phone == "" {
 			continue
 		}
-		if err := host.EnqueueSMS(ctx, t.OwnerID, []string{phone}, text); err != nil {
-			continue // leave it unseen so a later poll retries
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		processed = append(processed, m.SeqNum)
+		if err := forwardMail(ctx, c, ownerID, phone, env.SeqNum); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
+	return firstErr
+}
 
-	if len(processed) > 0 {
-		store := &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen}}
-		_ = c.Store(imap.SeqSetNum(processed...), store, nil).Close()
+// forwardMail queues one message as an SMS and then marks it read. On failure it
+// is left unread, so a later poll retries it.
+func forwardMail(ctx context.Context, c *imapclient.Client, ownerID, phone string, seq uint32) error {
+	msgs, err := c.Fetch(imap.SeqSetNum(seq), &imap.FetchOptions{
+		BodySection: []*imap.FetchItemBodySection{{Peek: true}},
+	}).Collect()
+	if err != nil {
+		return err
+	}
+	if len(msgs) == 0 || len(msgs[0].BodySection) == 0 {
+		return nil
+	}
+	text := parseBody(msgs[0].BodySection[0].Bytes)
+	if text == "" {
+		return nil
+	}
+	if err := host.EnqueueSMS(ctx, ownerID, []string{phone}, text); err != nil {
+		return fmt.Errorf("could not enqueue SMS: %w", err)
+	}
+	// Right after queueing, message by message: while this has not happened the
+	// next poll would send the SMS again.
+	store := &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen}}
+	if err := c.Store(imap.SeqSetNum(seq), store, nil).Close(); err != nil {
+		return fmt.Errorf("sent, but could not mark the mail as read: %w", err)
 	}
 	return nil
 }

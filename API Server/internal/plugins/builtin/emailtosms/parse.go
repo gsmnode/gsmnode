@@ -49,40 +49,56 @@ func normalizePhone(s string) (string, bool) {
 }
 
 // parseBody extracts the plain-text SMS body from a raw RFC 5322 message. It
-// prefers a text/plain part; for a multipart message it walks the parts and
-// falls back to the first textual part found. Transfer encodings and charsets
-// are decoded by go-message.
+// prefers a text/plain part, at any depth, and falls back to the first other
+// textual part. Attachments and non-text parts are never the SMS text. Transfer
+// encodings and charsets are decoded by go-message, which returns the message
+// undecoded, along with an error, when it does not know one.
 func parseBody(raw []byte) string {
 	ent, err := message.Read(bytes.NewReader(raw))
-	if err != nil {
+	if err != nil && !unknownEncoding(err) {
 		// Not a well-formed MIME entity — treat the whole thing as text.
 		return strings.TrimSpace(string(raw))
 	}
-	if t := textFromEntity(ent); t != "" {
-		return t
+	plain, other := textFromEntity(ent)
+	if plain != "" {
+		return plain
 	}
-	return ""
+	return other
 }
 
-func textFromEntity(e *message.Entity) string {
+func unknownEncoding(err error) bool {
+	return message.IsUnknownCharset(err) || message.IsUnknownEncoding(err)
+}
+
+// textFromEntity returns the first text/plain body in e and the first body of
+// any other text type.
+func textFromEntity(e *message.Entity) (plain, other string) {
 	if mr := e.MultipartReader(); mr != nil {
-		var firstText string
-		for {
+		for plain == "" {
 			part, err := mr.NextPart()
-			if err != nil {
+			if err != nil && !unknownEncoding(err) {
 				break
 			}
-			t := textFromEntity(part)
-			ct, _, _ := part.Header.ContentType()
-			if strings.EqualFold(ct, "text/plain") && strings.TrimSpace(t) != "" {
-				return strings.TrimSpace(t)
-			}
-			if firstText == "" {
-				firstText = strings.TrimSpace(t)
+			p, o := textFromEntity(part)
+			plain = p
+			if other == "" {
+				other = o
 			}
 		}
-		return firstText
+		return plain, other
+	}
+	if disp, _, _ := e.Header.ContentDisposition(); strings.EqualFold(disp, "attachment") {
+		return "", ""
+	}
+	ct, _, _ := e.Header.ContentType() // text/plain when the header is absent
+	ct = strings.ToLower(ct)
+	if ct != "" && !strings.HasPrefix(ct, "text/") {
+		return "", ""
 	}
 	b, _ := io.ReadAll(io.LimitReader(e.Body, maxBody))
-	return strings.TrimSpace(string(b))
+	text := strings.TrimSpace(string(b))
+	if ct == "" || ct == "text/plain" {
+		return text, ""
+	}
+	return "", text
 }

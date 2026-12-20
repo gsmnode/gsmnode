@@ -137,11 +137,12 @@ func (s *Server) handleUpdatePBConfig(w http.ResponseWriter, r *http.Request) {
 
 	// Apply at runtime, then persist so the change survives a restart.
 	s.setPBConfig(url, email, password)
-	if err := config.UpdateEnvFile(config.EnvFile, map[string]string{
+	updates := map[string]string{
 		"POCKETBASE_URL":    url,
 		"PB_ADMIN_EMAIL":    email,
 		"PB_ADMIN_PASSWORD": password,
-	}); err != nil {
+	}
+	if err := config.UpdateEnvFile(config.EnvFile, updates); err != nil {
 		log.Printf("pb-config: persist to %s failed: %v", config.EnvFile, err)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"config":  viewFor(r.Context(), url, email, password),
@@ -151,9 +152,19 @@ func (s *Server) handleUpdatePBConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("pb-config: PocketBase connection updated to %s (by superadmin)", url)
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(w, http.StatusOK, withEnvWarning(map[string]any{
 		"config": viewFor(r.Context(), url, email, password),
-	})
+	}, updates))
+}
+
+// withEnvWarning adds a warning when saved settings will be undone by the next
+// restart because the environment sets them too.
+func withEnvWarning(out map[string]any, updates map[string]string) map[string]any {
+	if keys := config.OverriddenByEnv(updates); len(keys) > 0 {
+		out["warning"] = "applied for this session, but the environment also sets " + strings.Join(keys, ", ") +
+			" and wins at the next restart — change it there too (e.g. in the compose file's .env)"
+	}
+	return out
 }
 
 // webAppConfigView is the Web App shape returned to the panel: where the Web App
@@ -225,10 +236,11 @@ func (s *Server) handleUpdateWebAppConfig(w http.ResponseWriter, r *http.Request
 
 	// Apply at runtime, then persist so the change survives a restart.
 	s.setWebAppConfig(url, origins)
-	if err := config.UpdateEnvFile(config.EnvFile, map[string]string{
+	updates := map[string]string{
 		"WEBAPP_URL":         url,
 		"CORS_ALLOW_ORIGINS": strings.Join(origins, ","),
-	}); err != nil {
+	}
+	if err := config.UpdateEnvFile(config.EnvFile, updates); err != nil {
 		// The runtime change already took effect; report that persistence failed.
 		log.Printf("webapp-config: persist to %s failed: %v", config.EnvFile, err)
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -239,9 +251,9 @@ func (s *Server) handleUpdateWebAppConfig(w http.ResponseWriter, r *http.Request
 	}
 
 	log.Printf("webapp-config: Web App updated to %s, origins %s (by superadmin)", url, strings.Join(origins, ","))
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(w, http.StatusOK, withEnvWarning(map[string]any{
 		"config": webAppViewFor(r.Context(), url, origins),
-	})
+	}, updates))
 }
 
 // cleanOrigins trims each origin and drops the blanks, so a trailing comma or a

@@ -92,6 +92,10 @@ func (p *Plugin) Descriptor() plugins.Descriptor {
 				Help: "Go duration, e.g. 30s, 2m (IMAP / Both mode)."},
 			{Key: "imap_mailbox", Label: "IMAP mailbox", Type: "text", Default: "INBOX",
 				Help: "Default folder polled when a user does not set their own."},
+			{Key: "imap_default_host", Label: "IMAP host for all users", Type: "text",
+				Help: "Imposed on every user. Leave blank to let each user enter their own."},
+			{Key: "imap_default_port", Label: "IMAP port for all users", Type: "number",
+				Help: "Imposed on every user. Leave blank to let each user enter their own."},
 		},
 	}
 }

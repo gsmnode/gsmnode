@@ -34,8 +34,9 @@ COPY --from=build /out/api-server /usr/local/bin/api-server
 # directory: plugins.json (plugin enable-state + config) and .env, which the
 # panel's Settings screen persists edits to. /data is its working directory so
 # both land in one place that the app user can write and a volume can outlive
-# the container — without it, plugin config is lost on every recreate and
-# setting changes are lost on every restart.
+# the container — without it, plugin config is lost on every recreate. The
+# process environment wins over that .env at the next start, so a setting the
+# container is also given as a variable has to be changed there as well.
 RUN mkdir -p /data && chown app:app /data
 WORKDIR /data
 VOLUME /data

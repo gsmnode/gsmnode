@@ -30,7 +30,8 @@ function expand(p) {
     open.value = null;
     return;
   }
-  // Seed the draft from the (secret-masked) stored config plus field defaults.
+  // Seed the draft from the (secret-masked) stored config. Defaults stay
+  // placeholders: a saved value would override what users set for themselves.
   const d = {};
   for (const f of p.configFields || []) d[f.key] = p.config?.[f.key] ?? "";
   drafts[p.name] = d;
@@ -40,10 +41,15 @@ function expand(p) {
 async function save(p, enabled) {
   busy.value = true;
   rowNotice[p.name] = "";
+  // Config values are strings on the server, but v-model turns what is typed
+  // into a number input into a number.
+  const config = Object.fromEntries(
+    Object.entries(drafts[p.name] ?? {}).map(([key, value]) => [key, String(value)]),
+  );
   try {
     const out = await request(`/api/admin/plugins/${encodeURIComponent(p.name)}`, {
       method: "PUT",
-      body: { enabled, config: drafts[p.name] ?? {} },
+      body: { enabled, config },
     });
     // A save can succeed while Init fails (e.g. a port in use) — the server
     // returns the saved plugin plus a warning.

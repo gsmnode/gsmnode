@@ -10,7 +10,6 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
-	"time"
 )
 
 // File is one upload for a file field.
@@ -66,25 +65,25 @@ func (c *Client) GetFile(ctx context.Context, collection, recordID, filename str
 }
 
 // sendAuthed sends body as-is with the superuser token, retrying once with a
-// fresh token on a 401 (as Raw does). body is a byte slice rather than a
+// fresh token when the cached one is refused (as doAuthed does). body is a byte slice rather than a
 // reader so the retry can resend it.
 func (c *Client) sendAuthed(ctx context.Context, method, path, ctype string, body []byte) ([]byte, int, error) {
-	raw, status, err := c.sendOnce(ctx, method, path, ctype, body)
-	if err != nil || status != http.StatusUnauthorized {
-		return raw, status, err
-	}
-	c.mu.Lock()
-	c.token = ""
-	c.tokenExp = time.Time{}
-	c.mu.Unlock()
-	return c.sendOnce(ctx, method, path, ctype, body)
-}
-
-func (c *Client) sendOnce(ctx context.Context, method, path, ctype string, body []byte) ([]byte, int, error) {
 	token, err := c.authenticate(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
+	raw, status, err := c.sendOnce(ctx, method, path, token, ctype, body)
+	if err != nil || !staleToken(status) {
+		return raw, status, err
+	}
+	c.dropToken(token)
+	if token, err = c.authenticate(ctx); err != nil {
+		return nil, 0, err
+	}
+	return c.sendOnce(ctx, method, path, token, ctype, body)
+}
+
+func (c *Client) sendOnce(ctx context.Context, method, path, token, ctype string, body []byte) ([]byte, int, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)

@@ -123,8 +123,7 @@ func (s *Server) handleEnqueueMessage(w http.ResponseWriter, r *http.Request) {
 	uid, _ := userFromCtx(r.Context())
 
 	var req enqueueRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeMediaJSON(w, r, &req) {
 		return
 	}
 	msgType := req.Type
@@ -159,6 +158,18 @@ func (s *Server) handleEnqueueMessage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "mms requires text_message or at least one attachment")
 			return
 		}
+	}
+
+	// PocketBase stores a date it cannot parse as unset, which the pull reads as
+	// "not scheduled" — so a typo here would send the message at once.
+	var scheduleAt string
+	if strings.TrimSpace(req.ScheduleAt) != "" {
+		at, ok := parseTime(req.ScheduleAt)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid schedule_at (want an RFC 3339 timestamp)")
+			return
+		}
+		scheduleAt = pbTime(at)
 	}
 
 	// Resolve the target device: explicit device_id, else the user's first
@@ -196,8 +207,8 @@ func (s *Server) handleEnqueueMessage(w http.ResponseWriter, r *http.Request) {
 		fields["subject"] = req.Subject
 		atts = req.Attachments
 	}
-	if req.ScheduleAt != "" {
-		fields["schedule_at"] = req.ScheduleAt
+	if scheduleAt != "" {
+		fields["schedule_at"] = scheduleAt
 	}
 
 	// The attachment bytes go to PocketBase file storage in the same request;
@@ -396,6 +407,11 @@ func (s *Server) handleReportMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if supersededReport(rec, req) {
+		writeJSON(w, http.StatusOK, s.messageOut(r.Context(), rec))
+		return
+	}
+
 	fields := pb.Record{"status": req.Status, "error": req.Error}
 	now := time.Now().UTC().Format("2006-01-02 15:04:05.000Z")
 	switch req.Status {
@@ -423,6 +439,32 @@ func (s *Server) handleReportMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, s.messageOut(r.Context(), updated))
+}
+
+// supersededReport reports whether a delivery report adds nothing to what is
+// already recorded. Reports travel independently and are retried by the phone,
+// so one can arrive twice, or after the outcome it led up to: "Sent" must not
+// undo a "Delivered", nor hide that the radio has since refused the message.
+//
+// A message the sweeper expired is the exception — that was only a guess that
+// no phone had it, and any word from the phone corrects it.
+func supersededReport(rec pb.Record, req reportRequest) bool {
+	current, currentErr := asString(rec["status"]), asString(rec["error"])
+	if req.Status == current && req.Error == currentErr {
+		return true
+	}
+	if req.Status != statusSent && req.Status != statusProcessed {
+		return false
+	}
+	switch current {
+	case statusDelivered:
+		return true
+	case statusFailed:
+		return currentErr != expiredReason
+	case statusSent:
+		return req.Status == statusProcessed
+	}
+	return false
 }
 
 func eventForStatus(status string) string {
@@ -465,14 +507,22 @@ func dueFilter(now time.Time) string {
 // when the field is unset or unparseable — treating a malformed date as "not
 // scheduled" keeps it on the normal path rather than stranding it forever.
 func scheduleTime(rec pb.Record) (time.Time, bool) {
-	raw := asString(rec["schedule_at"])
-	if raw == "" {
-		return time.Time{}, false
-	}
+	return parseTime(asString(rec["schedule_at"]))
+}
+
+// parseTime reads a timestamp in RFC 3339 or PocketBase's own format. One that
+// names no zone is taken as UTC, as PocketBase does.
+func parseTime(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
 	for _, layout := range []string{
 		"2006-01-02 15:04:05.999Z07:00",
-		"2006-01-02 15:04:05.999Z",
 		time.RFC3339,
+		"2006-01-02 15:04Z07:00",
+		"2006-01-02T15:04Z07:00",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04",
+		"2006-01-02T15:04",
 	} {
 		if t, err := time.Parse(layout, raw); err == nil {
 			return t, true

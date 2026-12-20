@@ -43,7 +43,7 @@ Copy-Item .env.example .env
 | Variable | Purpose | Default |
 |---|---|---|
 | `API_ADDR` | Listen address | `:8080` |
-| `POCKETBASE_URL` | PocketBase base URL | `http://localhost:8070` |
+| `POCKETBASE_URL` | PocketBase base URL | `http://localhost:8028` |
 | `PB_ADMIN_EMAIL` / `PB_ADMIN_PASSWORD` | PocketBase superuser login | — (required) |
 | `MESSAGE_TTL` | How long a message may stay unprocessed before the sweeper fails it | `5m` |
 | `CORS_ALLOW_ORIGINS` | Comma list, or `*` | `*` |
@@ -62,8 +62,11 @@ PocketBase files in the record's `files` field, with only their metadata in
 compose files in [`../Docker`](../Docker/README.md#file-storage-seaweedfs--s3)
 set them for you.
 
-`WEBAPP_URL` and `CORS_ALLOW_ORIGINS` are also editable from the panel's
-**Settings**, which merges the change back into `.env` so it survives a restart.
+The PocketBase connection, `WEBAPP_URL` and `CORS_ALLOW_ORIGINS` are also editable
+from the panel's **Settings**, which applies the change at once and merges it
+into `.env`. A variable set in the process environment wins over `.env` at the
+next start — the normal case in Docker, where the compose file sets all of them —
+and the save then returns a warning naming the variables to change there too.
 That file and `PLUGINS_FILE` are resolved relative to the working directory, so
 the server needs one it can write.
 
@@ -75,10 +78,10 @@ Creates/updates `organizations`, `devices`, `messages`, `inbox`, `calls` and
 
 The server does the same reconcile itself on boot unless `PB_BOOTSTRAP=false`,
 so this script is for setting the schema up without starting the server —
-running both is harmless.
+running both is harmless. Fields it does not know about are kept.
 
 ```powershell
-$env:POCKETBASE_URL="http://localhost:8070"
+$env:POCKETBASE_URL="http://localhost:8028"
 $env:PB_ADMIN_EMAIL="admin@example.com"
 $env:PB_ADMIN_PASSWORD="your-password"
 node scripts/setup-pocketbase.mjs
@@ -135,6 +138,7 @@ are the exception: those are opaque random strings issued by this server
 | `POST` | `/api/auth/login` | `{email, password}` → JWT + user |
 | `POST` | `/api/auth/refresh` | New JWT (auth) |
 | `GET` | `/api/auth/me` | Current user |
+| `POST` | `/api/auth/change-password` | `{oldPassword, newPassword}` → a fresh `access_token` (the old tokens are revoked); `400` if the current password is wrong |
 | `GET` | `/api/devices` | List your devices |
 | `DELETE` | `/api/devices/{id}` | Remove a device |
 | `POST` | `/api/messages` | Enqueue SMS/data/MMS (see below) |
@@ -173,6 +177,9 @@ into outbound SMS via an SMTP server and/or IMAP polling.
 - **data** — `{type:"data", phone_numbers[], data_payload(base64), data_port?, ...}`
 - **mms** — `{type:"mms", phone_numbers[], text_message?, subject?, attachments:[{filename, content_type, data(base64)}], ...}`
 
+The request body may be up to 32 MB, attachments included; a larger one gets
+`413`. The same goes for `POST /api/mobile/v1/inbox`.
+
 Any send may set `encrypted: true`, in which case `phone_numbers` + `text_message`
 hold client-side ciphertext (see **End-to-end encryption** below) that the server
 stores and relays verbatim.
@@ -180,7 +187,9 @@ stores and relays verbatim.
 `schedule_at` defers a send: the message stays `Pending` and is withheld from
 `GET /api/mobile/v1/messages` until that time passes, so a device never sees it
 early. Its expiry timeout is measured from the scheduled time rather than from
-creation, giving a device its normal window to pick the message up once due.
+creation, giving a device its normal window to pick the message up once due. It
+must be a timestamp the server can parse — RFC 3339, read as UTC when it names no
+zone — or the request gets `400`.
 
 ### Mobile / device endpoints
 
@@ -214,6 +223,9 @@ know which slots exist before selecting one.
 ### Message lifecycle
 
 `Pending` → (device pulls) `Processed` → `Sent` → `Delivered`, or `Failed`.
+
+A repeated report, or a late one such as `Sent` after `Delivered`, is accepted
+but changes nothing.
 
 Calls are stored as messages with `type: "call"` (SMS is `type: "sms"`) and flow
 through the same pull/report pipeline. The device dials the number natively and

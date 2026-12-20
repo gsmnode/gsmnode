@@ -92,16 +92,8 @@ func deviceOnline(lastSeenAt string) bool {
 	if lastSeenAt == "" {
 		return false
 	}
-	for _, layout := range []string{
-		"2006-01-02 15:04:05.999Z07:00",
-		"2006-01-02 15:04:05.999Z",
-		time.RFC3339,
-	} {
-		if t, err := time.Parse(layout, lastSeenAt); err == nil {
-			return time.Since(t) < onlineWindow
-		}
-	}
-	return false
+	t, ok := parseTime(lastSeenAt)
+	return ok && time.Since(t) < onlineWindow
 }
 
 // deviceOwner is the slice of a user the widened device list reports.
@@ -136,19 +128,16 @@ func (s *Server) deviceScope(ctx context.Context, who *callerIdentity, widen boo
 	}
 
 	owners := make(map[string]deviceOwner, len(res.Items))
-	ids := make([]string, 0, len(res.Items))
 	for _, rec := range res.Items {
 		id := asString(rec["id"])
 		owners[id] = deviceOwner{Email: asString(rec["email"]), Name: asString(rec["name"])}
-		ids = append(ids, "owner = "+pbQuote(id))
 	}
 	if who.isSuperadmin() {
 		return "", owners, nil // every device, whoever owns it
 	}
-	if len(ids) == 0 {
-		return mine, owners, nil
-	}
-	return "(" + strings.Join(ids, " || ") + ")", owners, nil
+	// Matched through the relation rather than by listing every member's id:
+	// PocketBase refuses a filter with more than a couple of hundred terms.
+	return "owner.organization = " + pbQuote(who.OrgID), owners, nil
 }
 
 // handleListDevices returns the caller's devices. ?scope=all widens the list as

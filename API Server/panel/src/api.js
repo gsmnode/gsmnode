@@ -59,8 +59,9 @@ function messageFrom(body, status) {
  */
 export async function request(path, { method = "GET", body, auth = true } = {}) {
   const headers = {};
+  const sent = auth ? token.value : "";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (auth && token.value) headers.Authorization = token.value;
+  if (sent) headers.Authorization = sent;
 
   const resp = await fetch(path, {
     method,
@@ -77,7 +78,8 @@ export async function request(path, { method = "GET", body, auth = true } = {}) 
   }
 
   if (!resp.ok) {
-    if (resp.status === 401 && auth) logout();
+    // A late answer to a previous session's request must not end this one.
+    if (resp.status === 401 && auth && sent === token.value) logout();
     throw new ApiError(messageFrom(parsed, resp.status), resp.status, parsed);
   }
   return parsed;
@@ -90,8 +92,8 @@ export async function login(email, password) {
     body: { email, password },
     auth: false,
   });
+  me.value = out.user; // the same shape /api/auth/me returns
   setToken(out.access_token || out.token);
-  await loadMe();
   return me.value;
 }
 
@@ -108,13 +110,18 @@ export function logout() {
   me.value = null;
 }
 
-/** restore re-validates a token kept from a previous visit. */
+/**
+ * restore re-validates a token kept from a previous visit. One the server
+ * rejects (expired, revoked, or it now points at another PocketBase) ends the
+ * session; any other failure says nothing about the token, so it is kept and
+ * the error thrown for the caller to offer a retry.
+ */
 export async function restore() {
   if (!token.value) return null;
   try {
     return await loadMe();
-  } catch {
-    logout(); // expired, revoked, or the server now points at another PocketBase
-    return null;
+  } catch (e) {
+    if (e.status === 401) return null; // request() has already logged out
+    throw e;
   }
 }

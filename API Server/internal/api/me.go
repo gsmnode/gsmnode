@@ -1,8 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+
+	"smsgateway/apiserver/internal/pb"
 )
 
 // Self-service account endpoints — a signed-in user editing their own record.
@@ -49,6 +52,10 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 // password is re-verified against PocketBase (the API Server otherwise only ever
 // talks to PocketBase as the service account), so a stolen token alone cannot
 // change the password.
+//
+// Changing it makes PocketBase revoke every token the user had, the caller's
+// included, so the response carries a fresh one (shaped as in login) for the
+// client to carry on with.
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	who := caller(r)
 	if who == nil {
@@ -75,7 +82,13 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Verify the current password the same way login does.
 	if _, err := s.pb.AuthWithPassword(r.Context(), colUsers, who.Email, body.OldPassword); err != nil {
-		writeError(w, http.StatusUnauthorized, "current password is incorrect")
+		// 400 rather than 401: the session is fine, it is the form that is wrong.
+		var apiErr *pb.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest {
+			writeError(w, http.StatusBadRequest, "current password is incorrect")
+			return
+		}
+		writeUpstreamError(w, err)
 		return
 	}
 
@@ -84,5 +97,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writePBRelay(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	out := map[string]any{"ok": true}
+	if res, err := s.pb.AuthWithPassword(r.Context(), colUsers, who.Email, body.NewPassword); err == nil {
+		out["access_token"], out["token"] = res.Token, res.Token
+	}
+	writeJSON(w, http.StatusOK, out)
 }

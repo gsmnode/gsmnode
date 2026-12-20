@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -71,10 +72,41 @@ func writePBRelay(w http.ResponseWriter, err error) {
 	writeUpstreamError(w, err)
 }
 
+const (
+	// maxBody caps an ordinary JSON request.
+	maxBody = 1 << 20
+	// maxMediaBody caps a request that may carry MMS attachments as base64. It
+	// leaves room for several parts of bootstrap.MaxAttachmentSize, which the
+	// ordinary cap refused outright: base64 turns 5 MiB into almost 7.
+	maxMediaBody = 32 << 20
+)
+
 // decodeJSON reads and decodes a JSON request body into v.
 func decodeJSON(r *http.Request, v any) error {
-	defer io.Copy(io.Discard, r.Body)
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	return decodeJSONLimit(r, v, maxBody)
+}
+
+// decodeMediaJSON is decodeJSON for the endpoints that accept MMS attachments.
+// It writes the error response itself and reports whether to carry on.
+func decodeMediaJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	err := decodeJSONLimit(r, v, maxMediaBody)
+	if err == nil {
+		return true
+	}
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("request is larger than %d MB; send fewer or smaller attachments", maxMediaBody>>20))
+		return false
+	}
+	writeError(w, http.StatusBadRequest, "invalid request body")
+	return false
+}
+
+func decodeJSONLimit(r *http.Request, v any, limit int64) error {
+	body := http.MaxBytesReader(nil, r.Body, limit)
+	defer io.Copy(io.Discard, body)
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return err

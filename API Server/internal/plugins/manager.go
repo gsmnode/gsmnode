@@ -87,6 +87,7 @@ func (m *Manager) Load() error {
 		}
 		if err := p.Init(ctx, rec.Config); err != nil {
 			log.Printf("plugins: init %q failed: %v", name, err)
+			_ = p.Shutdown(ctx) // it may have started part of itself
 			continue
 		}
 		m.live[name] = p
@@ -155,6 +156,15 @@ func (m *Manager) List() []View {
 			v.Enabled = rec.Enabled
 			v.BaseURL = rec.BaseURL
 			v.Config = maskConfig(d, rec.Config)
+			if rec.Kind == KindExternal && m.live[name] == nil {
+				// Which fields are secret is only known from the manifest, read
+				// while the plugin is live. Until then, treat them all as secret.
+				for k, val := range v.Config {
+					if val != "" {
+						v.Config[k] = secretMask
+					}
+				}
+			}
 		} else {
 			v.Config = map[string]string{}
 		}
@@ -195,23 +205,19 @@ func (m *Manager) Upsert(ctx context.Context, name string, enabled bool, incomin
 	for k, v := range rec.Config {
 		merged[k] = v
 	}
-	// Apply incoming values, honouring the secret-mask keep-current rule.
-	secretKeys := map[string]bool{}
-	for _, f := range d.ConfigFields {
-		if f.Secret {
-			secretKeys[f.Key] = true
-		}
-	}
+	// Apply incoming values, honouring the secret-mask keep-current rule. The
+	// mask is never a real value, so it is honoured for every field.
 	for k, v := range incoming {
-		if secretKeys[k] && v == secretMask {
+		if v == secretMask {
 			continue // keep existing secret
 		}
 		merged[k] = strings.TrimSpace(v)
 	}
-	// Validate required fields when enabling.
+	// Validate required fields when enabling. One with a default is satisfied by
+	// it: the panel shows the default and the plugin applies it.
 	if enabled {
 		for _, f := range d.ConfigFields {
-			if f.Required && merged[f.Key] == "" {
+			if f.Required && f.Default == "" && merged[f.Key] == "" {
 				m.mu.Unlock()
 				return View{}, errors.New("missing required setting: " + f.Label)
 			}
@@ -236,6 +242,9 @@ func (m *Manager) Upsert(ctx context.Context, name string, enabled bool, incomin
 		if p != nil {
 			if err := p.Init(ctx, merged); err != nil {
 				initErr = err
+				// It may have started part of itself, and an instance that is
+				// not live is never shut down later.
+				_ = p.Shutdown(ctx)
 			} else {
 				m.live[name] = p
 			}

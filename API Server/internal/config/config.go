@@ -107,6 +107,24 @@ func Load() Config {
 	return cfg
 }
 
+// fromFile records which variables loadDotEnv set, as opposed to the ones the
+// process was started with.
+var fromFile = map[string]bool{}
+
+// OverriddenByEnv returns the keys whose new value will not survive a restart
+// even once saved to the .env file, because the process was started with a
+// different one and the environment wins — the normal case in a container, where
+// the compose file sets them.
+func OverriddenByEnv(updates map[string]string) []string {
+	var out []string
+	for _, key := range sortedKeys(updates) {
+		if v, set := os.LookupEnv(key); set && !fromFile[key] && v != updates[key] {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 func getenv(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -232,6 +250,7 @@ func loadDotEnv(path string) {
 		val = strings.Trim(strings.TrimSpace(val), `"'`)
 		if _, exists := os.LookupEnv(key); !exists {
 			_ = os.Setenv(key, val)
+			fromFile[key] = true
 		}
 	}
 }

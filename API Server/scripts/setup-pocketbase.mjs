@@ -187,6 +187,7 @@ function definitions(ids) {
           "call:received", "call:sent", "call:failed",
         ]),
         f.url("url", { required: true }),
+        f.text("secret"), // HMAC key the subscriber supplied; deliveries are signed with it
         f.relation("device", ids.devices, { cascadeDelete: false }),
         f.relation("owner", ids.users, { required: true, cascadeDelete: true }),
         f.autodate("created", { onCreate: true, onUpdate: false }),
@@ -194,6 +195,22 @@ function definitions(ids) {
       indexes: ["CREATE INDEX idx_webhooks_owner_event ON webhooks (owner, event)"],
     },
   ];
+}
+
+// The body that brings an existing collection up to its definition. PocketBase
+// reads a PATCHed `fields` as the complete list and drops the column of any field
+// missing from it, so fields this script does not know about — added by a newer
+// server, or by hand — are sent back untouched.
+function updateBody(existing, def) {
+  const wanted = new Map(def.fields.map((fld) => [fld.name, fld]));
+  const have = new Set(existing.fields.map((fld) => fld.name));
+  return {
+    ...def,
+    fields: [
+      ...existing.fields.map((fld) => ({ ...fld, ...wanted.get(fld.name) })),
+      ...def.fields.filter((fld) => !have.has(fld.name)),
+    ],
+  };
 }
 
 // The tenants users belong to. A superadmin spans all of them; an admin manages
@@ -248,7 +265,8 @@ async function main() {
   // Organizations must exist before users can reference it, so reconcile it
   // first, then refresh so its id is available for the relation field.
   if (collections.organizations) {
-    await api("PATCH", `/api/collections/${collections.organizations.id}`, orgDefinition);
+    await api("PATCH", `/api/collections/${collections.organizations.id}`,
+      updateBody(collections.organizations, orgDefinition));
     console.log("Updated collection: organizations");
   } else {
     await api("POST", "/api/collections", orgDefinition);
@@ -269,7 +287,7 @@ async function main() {
     const def = definitions(ids).find((d) => d.name === name);
 
     if (collections[name]) {
-      await api("PATCH", `/api/collections/${collections[name].id}`, def);
+      await api("PATCH", `/api/collections/${collections[name].id}`, updateBody(collections[name], def));
       console.log(`Updated collection: ${name}`);
     } else {
       await api("POST", "/api/collections", def);
